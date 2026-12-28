@@ -71,7 +71,14 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getPreferences(MODE_PRIVATE);
-        host = prefs.getString("host", "https://hdrezka.ag");
+        if (!prefs.getBoolean("hostMigrated", false)) {
+            SharedPreferences.Editor migration = prefs.edit();
+            if ("https://hdrezka.ag".equals(prefs.getString("host", null))) {
+                migration.remove("host");
+            }
+            migration.putBoolean("hostMigrated", true).apply();
+        }
+        host = prefs.getString("host", "https://rezka.ag");
         parser = Site.script(this, "catalog") + "\ncatalog(document, location.origin)";
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

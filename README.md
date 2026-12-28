@@ -1,6 +1,6 @@
 # Rezka TV
 
-Unofficial Russian-language Android TV client for Android 8.0 and newer. It needs an up-to-date Android System WebView. The app starts at `https://hdrezka.ag`. Use **Адрес** to set a trusted HTTPS site that uses the same catalog markup. Only the host is saved. Cross-host top-level redirects are blocked.
+Unofficial Russian-language Android TV client for Android 8.0 and newer. It needs an up-to-date Android System WebView. The app starts at `https://rezka.ag/`. Use **Адрес** to set a trusted HTTPS site that uses the same catalog markup. Only the host is saved. Cross-host top-level redirects are blocked.
 
 ## Using the remote
 
