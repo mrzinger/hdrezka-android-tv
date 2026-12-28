@@ -36,6 +36,7 @@ jobs:
           src = path.read_text().replace('        start("/");', '''        if (getIntent().getBooleanExtra("fixture",false)) {
                       startActivity(new Intent(this, PlayerActivity.class).putExtra("title","Playback").putExtra("host","https://fixture.invalid").putExtra("url","https://fixture.invalid/test"));
                   } else start("/");''',1)
+          src = src.replace('grid.setSelection(0);','grid.setSelection(0); grid.postDelayed(() -> grid.performItemClick(grid.getChildAt(0),0,0),1000);')
           path.write_text(src)
           path = path.with_name('PlayerActivity.java')
           src = path.read_text().replace('        web.loadUrl(url);', '''        if ("https://fixture.invalid".equals(host)) {
@@ -45,7 +46,7 @@ jobs:
                   web.postDelayed(new Runnable() {
                       public void run() {
                           if (isDestroyed()) return;
-                          web.evaluateJavascript("(()=>{let vs=Array.from(document.querySelectorAll('video')),v=vs.find(v=>!v.paused)||vs[0],r=v&&v.getBoundingClientRect();return v?[v.currentTime,v.paused,v.webkitDecodedFrameCount,v.error&&v.error.code,v.videoWidth,v.videoHeight,r.x,r.y,r.width,r.height,getComputedStyle(v).visibility,vs.length,innerWidth,innerHeight]:[document.querySelectorAll('iframe').length,!!document.querySelector('#cdnplayer'),!!document.querySelector('#player')]})()", s->android.util.Log.i("TVFrame",s));
+                          web.evaluateJavascript("(()=>{let vs=Array.from(document.querySelectorAll('video')),v=vs.find(v=>!v.paused)||vs[0],r=v&&v.getBoundingClientRect();return v?[v.currentTime,v.paused,v.webkitDecodedFrameCount,v.error&&v.error.code,v.videoWidth,v.videoHeight,r.x,r.y,r.width,r.height,getComputedStyle(v).visibility,vs.length,innerWidth,innerHeight]:[document.querySelectorAll('iframe').length,!!document.querySelector('#cdnplayer'),!!document.querySelector('#player'),!!document.querySelector('.b-player'),document.querySelector('#player')?.className?.slice(0,40)]})()", s->android.util.Log.i("TVFrame",s));
                           web.postDelayed(this,500);
                       }
                   },500);''')
@@ -85,25 +86,30 @@ jobs:
             adb shell wm size 960x540
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n tv.rezka.client/.MainActivity
-            sleep 24
+            sleep 38
             adb shell uiautomator dump /sdcard/live.xml
             adb pull /sdcard/live.xml
             python3 -c "import xml.etree.ElementTree as ET; print('Live catalog', [n.get('text') for n in ET.parse('live.xml').iter('node') if n.get('text')][:11])"
-            adb shell input keyevent KEYCODE_DPAD_CENTER
-            sleep 20
+            sleep 3
             adb shell uiautomator dump /sdcard/page.xml
             adb pull /sdcard/page.xml
             python3 -c "import xml.etree.ElementTree as ET; print('Live page', [(n.get('text')[:75],n.get('focused')) for n in ET.parse('page.xml').iter('node') if n.get('class')=='android.widget.TextView'][:12])"
             adb shell input keyevent KEYCODE_DPAD_CENTER
-            sleep 15
+            sleep 12
+            adb shell uiautomator dump /sdcard/now.xml
+            adb pull /sdcard/now.xml
+            python3 -c "import xml.etree.ElementTree as ET; print('Live page after OK', [n.get('text')[:65] for n in ET.parse('now.xml').iter('node') if n.get('class')=='android.widget.TextView'][:10])"
             adb exec-out screencap -p > live.png
-            adb logcat -d -v raw -s TVFrame:I | tail -35
+            adb logcat -d -v raw -s TVFrame:I | tail -12
+            sleep 14
+            adb exec-out screencap -p > later.png
+            adb logcat -d -v raw -s TVFrame:I | tail -6
             adb shell am force-stop tv.rezka.client
             adb shell am start -W -n tv.rezka.client/.MainActivity --ez fixture true
             sleep 8
             python3 check.py
       - if: always()
         run: |
-          for shot in live.png screen.png; do
+          for shot in live.png later.png screen.png; do
             ffmpeg -loglevel error -i "$shot" -vf scale=160:90 -f rawvideo -pix_fmt rgb24 - | python3 -c "import sys; p=sys.stdin.buffer.read(); print('Colored pixels',sum(max(p[i:i+3])-min(p[i:i+3])>90 for i in range(0,len(p),3)))"
           done
