@@ -24,9 +24,10 @@ jobs:
                   console.log('Navigation', r.status(), new URL(r.url()).origin);
               });
               await page.goto('https://rezka.ag/', {waitUntil:'domcontentloaded'});
-              for (const delay of [0,3000,7000]) {
+              for (const delay of [2500]) {
                 await page.waitForTimeout(delay);
-                const result = await page.evaluate('(()=>{'+parser+'\nreturn catalog(document, location.origin)})()');
+                console.log('Page',JSON.stringify(await page.evaluate(()=>[document.title,document.body.innerText.slice(0,320),Array.from(document.querySelectorAll('a[href*="/films/"]')).slice(0,6).map(a=>[a.className,a.parentElement.className,a.parentElement.parentElement.className]),Array.from(document.querySelectorAll('script[src]')).slice(0,6).map(s=>new URL(s.src).hostname)])));
+      const result = await page.evaluate('(()=>{'+parser+'\nreturn catalog(document, location.origin)})()');
                 console.log('Catalog', new URL(page.url()).origin, 'cards',Number(result.count),'accepted',result.items.length);
               }
             } finally {await browser.close()}
