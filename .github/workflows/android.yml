@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 610e42377803ab783fed5793e4db6ef26a17d8fc
+          ref: 485504b70189d43c549658925182dd632fe7ed74
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -25,7 +25,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg
-          ffmpeg -loglevel error -f lavfi -i testsrc2=size=320x180:rate=12 -t 60 -c:v libx264 -profile:v baseline -crf 35 -movflags +faststart clip.mp4
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=320x180:rate=12 -f lavfi -i sine=frequency=440:sample_rate=44100 -filter:a volume=0.1 -c:a aac -t 60 -c:v libx264 -profile:v baseline -crf 35 -movflags +faststart clip.mp4
           python3 - <<'PY'
           from pathlib import Path
           import base64
@@ -39,7 +39,7 @@ jobs:
           path.write_text(src)
           path = path.with_name('PlayerActivity.java')
           src = path.read_text().replace('        web.loadUrl(url);', '''        if ("https://fixture.invalid".equals(host)) {
-                      web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+                      
                       web.loadDataWithBaseURL(url, Site.script(this,"fixture"), "text/html", "UTF-8", url);
                   } else web.loadUrl(url);
                   web.postDelayed(new Runnable() {
@@ -85,12 +85,12 @@ jobs:
             adb shell wm size 960x540
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n tv.rezka.client/.MainActivity
-            sleep 18
+            sleep 24
             adb shell uiautomator dump /sdcard/live.xml
             adb pull /sdcard/live.xml
             python3 -c "import xml.etree.ElementTree as ET; print('Live catalog', [n.get('text') for n in ET.parse('live.xml').iter('node') if n.get('text')][:11])"
             adb shell input keyevent KEYCODE_DPAD_CENTER
-            sleep 15
+            sleep 20
             adb shell uiautomator dump /sdcard/page.xml
             adb pull /sdcard/page.xml
             python3 -c "import xml.etree.ElementTree as ET; print('Live page', [(n.get('text')[:75],n.get('focused')) for n in ET.parse('page.xml').iter('node') if n.get('class')=='android.widget.TextView'][:12])"
