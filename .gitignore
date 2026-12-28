@@ -8,3 +8,4 @@ local.properties
 *.pk8
 *.jks
 *.keystore
+app/src/androidTest/assets/

@@ -38,6 +38,7 @@ Run commands from the repository root. Check `app/build.gradle` and `.github/wor
 | Change | Check |
 | --- | --- |
 | Catalog or player scripts | `sh tests/run.sh` with Node.js. The fixtures use a simulated DOM and require no live site. |
+| Playback | `sh tests/playback.sh` with ffmpeg and one connected test device or emulator. It plays a generated clip in the player and requires no live site. |
 | App code or resources | `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` |
 | Updates or release packaging | `gradle :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease`. See `app/src/test/java/tv/rezka/client/ReleaseTest.java`. |
 | Documentation only | Check paths, links and commands against the current tree. |

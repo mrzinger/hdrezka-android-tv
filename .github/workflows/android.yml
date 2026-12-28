@@ -24,3 +24,44 @@ jobs:
           name: RezkaTV-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+  playback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          # The google_apis image restarts Play services after boot, which kills the app under test.
+          target: default
+          script: |
+            adb shell wm size 960x540
+            sh tests/playback.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playback-report
+          path: |
+            app/build/reports/androidTests
+            app/build/outputs/androidTest-results
