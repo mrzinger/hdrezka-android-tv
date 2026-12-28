@@ -32,6 +32,8 @@ public class PlayerActivity extends Activity {
         setContentView(root);
         Diagnostics.add("Плеер · " + host);
         web = Site.browser(this);
+        // WebView applies the playback policy to the document at navigation time.
+        web.getSettings().setMediaPlaybackRequiresUserGesture(false);
         root.addView(web, -1, -1);
         cursor = new View(this);
         GradientDrawable dot = new GradientDrawable();
@@ -247,7 +249,6 @@ public class PlayerActivity extends Activity {
     }
 
     private void control(String command, int seconds) {
-        web.getSettings().setMediaPlaybackRequiresUserGesture(false);
         if (!ready) { original.requestFocus(); return; }
         panel.setVisibility(View.GONE);
         web.evaluateJavascript("window.rezkaTV('" + command + "'," + seconds + ")", result -> {

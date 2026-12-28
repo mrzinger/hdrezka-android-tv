@@ -5,7 +5,8 @@ var video = {
     play: function () { this.paused = false; return Promise.resolve(); },
     pause: function () { this.paused = true; },
     matches: function (s) { return s === 'video'; },
-    classList: { add: function () {} },
+    isConnected: true,
+    classList: { add: function () {}, remove: function () {} },
     scrollIntoView: function () { centered = true; }
 };
 var choice = {
@@ -15,6 +16,7 @@ var choice = {
     click: function () {picked = true;}
 };
 var document = {
+    addEventListener: function () {},
     documentElement: {classList: {toggle: function (name, value) {mode = value;}}},
     createElement: function () { return {}; },
     head: { appendChild: function () {} },

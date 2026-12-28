@@ -15,6 +15,18 @@
         }
         html.tv-mode .tv-stage iframe,html.tv-mode .tv-stage video {
             width:100%!important; height:100%!important; object-fit:contain!important
+        }
+        html.tv-mode .tv-ancestor {
+            transform:none!important; filter:none!important; perspective:none!important;
+            contain:none!important; will-change:auto!important; clip-path:none!important;
+            overflow:visible!important; opacity:1!important; isolation:auto!important
+        }
+        html.tv-mode video.tv-picture {
+            display:block!important; visibility:visible!important; position:fixed!important;
+            top:0!important; left:0!important; width:100vw!important; height:100vh!important;
+            max-height:none!important; max-width:none!important; margin:0!important;
+            transform:none!important; object-fit:contain!important; opacity:1!important;
+            z-index:2147483647!important; background:#000!important
         }`;
     document.head.appendChild(style);
 
@@ -34,7 +46,28 @@
         return nodes.filter(n => n.textContent.trim() && !n.matches(paid) && !n.querySelector(paid) &&
             !/premium|премиум|преміум/i.test(n.textContent)).slice(0, 500);
     }
-    let previous;
+    let previous, picture;
+    function selectVideo(box) {
+        if (!box || box.matches('video')) return box;
+        const videos = Array.from(box.querySelectorAll('video'));
+        return videos.find(v => !v.paused && !v.ended) ||
+            videos.find(v => v === picture) || videos.find(v => v.currentSrc || v.src) || videos[0];
+    }
+    function displayVideo(video) {
+        if (picture === video) return;
+        if (picture) picture.classList.remove('tv-picture');
+        document.querySelectorAll('.tv-ancestor').forEach(n => n.classList.remove('tv-ancestor'));
+        picture = video;
+        if (!video) return;
+        video.classList.add('tv-picture');
+        for (let node = video.parentElement; node && node !== document.body; node = node.parentElement)
+            node.classList.add('tv-ancestor');
+    }
+    document.addEventListener('playing', event => {
+        const box = stage();
+        if (document.documentElement.classList.contains('tv-mode') && box &&
+            box.contains(event.target) && event.target.matches('video')) displayVideo(event.target);
+    }, true);
     window.rezkaTV = function (action, group, index) {
         const box = stage();
         if (previous && previous !== box) previous.classList.remove('tv-stage');
@@ -42,6 +75,7 @@
         if (box) box.classList.add('tv-stage');
         document.documentElement.classList.toggle('tv-mode', action !== 'page');
         if (action === 'page') {
+            displayVideo(null);
             if (box) box.scrollIntoView({block:'center'});
             return;
         }
@@ -52,7 +86,9 @@
             if (item) item.click();
             return !!item;
         }
-        const video = box && (box.matches('video') ? box : box.querySelector('video'));
+        const video = selectVideo(box);
+        if (video && !video.paused) displayVideo(video);
+        if (picture && !picture.isConnected) displayVideo(null);
         if (action === 'status') return {
             ready: !!box, groups: selectors.map((_, i) => options(i).length),
             playing: !!video && !video.paused,
