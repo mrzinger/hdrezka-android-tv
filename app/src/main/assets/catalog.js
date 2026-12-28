@@ -1,5 +1,12 @@
 function catalog(doc, origin) {
     const cards = doc.querySelectorAll('.b-content__inline_item');
+    if (!cards.length && doc.body) {
+        const text = doc.body.innerText || '';
+        if (/\bAnubis\b/i.test(text)) {
+            const denied = /доступ запрещ[её]н|access denied|oh no!|о нет!/i.test(text);
+            return {items: [], next: '', count: 0, gate: denied ? 'denied' : 'checking'};
+        }
+    }
     const items = [];
     const seen = new Set();
     function url(value, local) {

@@ -34,4 +34,8 @@
     doc.querySelectorAll = () => [];
     doc.querySelector = () => null;
     check(catalog(doc, 'https://tv.example').items.length === 0, 'empty page');
+    doc.body = {innerText: 'О нет! Доступ запрещён. Защищено Anubis'};
+    check(catalog(doc, 'https://tv.example').gate === 'denied', 'denial with HTTP 200');
+    doc.body.innerText = 'Checking your browser... Anubis';
+    check(catalog(doc, 'https://tv.example').gate === 'checking', 'verification in progress');
 })();
