@@ -25,7 +25,7 @@ Captured on an Android TV 14 emulator. Titles and available playback options dep
 
 ## Using the remote
 
-- Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link.
+- Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link. Back returns to the previous page at the poster you left.
 - In **Поиск**, pause after typing at least two characters to see up to five title suggestions from the site. Each suggestion shows a thumbnail, original title, year and rating when available. Press Back to hide the keyboard, then Down and OK to open a suggestion. Choose **Все результаты** or use the keyboard’s search key for the full list. Back closes the search dialog.
 - Open a title with OK. Use Left and Right to select **Смотреть**, **Озвучка**, **Сезон**, **Серия**, **Качество** or **Страница**. The app only shows selection menus when it finds matching options on the site.
 - The player prefers free 1080p, then the highest available free resolution. Use **Качество** to change it for the current title. Your selection carries over to other episodes on the same page when available.
@@ -34,7 +34,7 @@ Captured on an Android TV 14 emulator. Titles and available playback options dep
 - Press Up or Down while playing or paused to adjust the video volume in 5% steps. The level appears briefly on screen. The dedicated volume buttons still control system audio.
 - Some embedded players restrict direct controls and timing. Choose **Страница** to use the original site with a pointer. Move with the arrows, press OK to click, and hold Up or Down at the screen edge to scroll.
 
-The client skips catalog cards marked premium and hides recognized paid controls on the title page. If the selected translation requires a subscription, the app tries the first free translation. When only paid choices are detected, playback stays blocked. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site.
+The client skips catalog cards marked premium and hides recognized paid controls on the title page. If the selected translation requires a subscription, the app tries the first free translation. When only paid choices are detected, playback stays blocked. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site. If the site says a video is unavailable in your region, the title screen shows that explanation instead of starting playback.
 
 The catalog and title screen share a poster cache. The app keeps up to 24 MiB of decoded images in memory and up to 64 MiB of poster files in Android's cache directory. The app reuses saved posters for up to seven days. Server cache directives can shorten that period or prevent caching. Clearing the app cache in Android settings removes saved posters. Video streams are excluded.
 
