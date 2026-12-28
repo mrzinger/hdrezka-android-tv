@@ -26,7 +26,7 @@ Captured on an Android TV 14 emulator. Titles and available playback options dep
 
 ## Using the remote
 
-- Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link.
+- Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link. Back returns to the previous page at the poster you left.
 - In **Поиск**, pause after typing at least two characters to see up to five title suggestions from the site. Each suggestion shows a thumbnail, original title, year and rating when available. Press Back to hide the keyboard, then Down and OK to open a suggestion. Choose **Все результаты** or use the keyboard’s search key for the full list. Back closes the search dialog.
 - Hold OK on a poster to add or remove a bookmark. A star marks saved titles. **Закладки** lists them, newest first. On the title screen, choose **В закладки** to save the title or **В закладках** to remove it.
 - Open a title with OK. Use Left and Right to select **Смотреть**, **Озвучка**, **Сезон**, **Серия**, **Качество**, **В закладки** or **Страница**. The app only shows selection menus when it finds matching options on the site.
