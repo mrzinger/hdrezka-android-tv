@@ -33,6 +33,7 @@ public class MainActivity extends Activity {
     private LinearLayout bar;
     private SharedPreferences prefs;
     private int generation;
+    private boolean checkingSite;
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
@@ -79,7 +80,7 @@ public class MainActivity extends Activity {
             migration.putBoolean("hostMigrated", true).apply();
         }
         host = prefs.getString("host", "https://rezka.ag");
-        parser = Site.script(this, "catalog") + "\ncatalog(document, location.origin)";
+        parser = "(() => {" + Site.script(this, "catalog") + "\nreturn catalog(document, location.origin)})()";
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(DARK);
@@ -154,6 +155,7 @@ public class MainActivity extends Activity {
         int token = ++generation;
         disposeBrowser();
         current = url;
+        checkingSite = false;
         refresh.requestFocus();
         more.setVisibility(View.GONE);
         grid.setAdapter(null);
@@ -161,20 +163,43 @@ public class MainActivity extends Activity {
         status.setText("Загрузка…   " + host);
         browser = Site.browser(this);
         browser.setWebViewClient(new Site.Client(host) {
+            private int navigation;
+
+            @Override public void onPageStarted(WebView view, String link, Bitmap icon) {
+                navigation++;
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!super.shouldOverrideUrlLoading(view, request)) return false;
-                view.post(() -> {
-                    if (view == browser) fail("Переход на другой сайт заблокирован. Проверьте адрес.");
+                String destination = Site.origin(request.getUrl().toString());
+                status.post(() -> {
+                    if (view == browser) fail("Переход заблокирован. " + destination);
                 });
                 return true;
             }
 
             @Override public void onPageFinished(WebView view, String link) {
                 if (view != browser || !host.equals(Site.origin(link))) return;
+                readCatalog(view, ++navigation);
+            }
+
+            private void readCatalog(WebView view, int page) {
+                if (view != browser || page != navigation) return;
                 view.evaluateJavascript(parser, json -> {
-                    if (view != browser) return;
+                    if (view != browser || page != navigation) return;
                     try {
                         JSONObject result = new JSONObject(json);
+                        String gate = result.optString("gate");
+                        if ("denied".equals(gate)) {
+                            fail("Сайт отклонил доступ (Anubis). Проверьте " + host + " в браузере.");
+                            return;
+                        }
+                        checkingSite = "checking".equals(gate);
+                        if (checkingSite) {
+                            status.setText("Сайт проверяет браузер (Anubis)…");
+                            status.postDelayed(() -> readCatalog(view, page), 1500);
+                            return;
+                        }
                         items = result.getJSONArray("items");
                         next = result.optString("next");
                         if (items.length() == 0) {
@@ -193,13 +218,21 @@ public class MainActivity extends Activity {
                 });
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
-                if (view == browser && req.isForMainFrame()) fail("Сайт недоступен. Проверьте сеть и адрес.");
+                if (view == browser && req.isForMainFrame()) {
+                    String message = "Ошибка WebView (" + error.getErrorCode() + ") " + error.getDescription();
+                    status.post(() -> {
+                        if (view == browser) fail(message);
+                    });
+                }
             }
         });
         browser.loadUrl(url);
         status.postDelayed(() -> {
-            if (token == generation && browser != null) fail("Нет ответа. Обновите страницу или измените адрес.");
-        }, 25000);
+            if (token == generation && browser != null)
+                fail(checkingSite
+                        ? "Сайт не завершил проверку браузера (Anubis)."
+                        : "Нет ответа. Обновите страницу или измените адрес.");
+        }, 45000);
     }
 
     private void fail(String message) {
