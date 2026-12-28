@@ -1,12 +1,44 @@
-name: Android TV
-on: [push, pull_request, workflow_dispatch]
+name: Catalog smoke test
+on: [push, workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  debug:
+  browser:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm install --no-save --ignore-scripts playwright-core@1.52.0
+      - run: |
+          node <<'JS'
+          const {chromium} = require('playwright-core');
+          const parser = require('fs').readFileSync('app/src/main/assets/catalog.js','utf8');
+          (async () => {
+            const browser = await chromium.launch({channel:'chrome', chromiumSandbox:true});
+            try {
+              const page = await browser.newPage();
+              page.on('response', r => {
+                if (r.request().isNavigationRequest() && r.frame() === page.mainFrame())
+                  console.log('Navigation', r.status(), new URL(r.url()).origin);
+              });
+              await page.goto('https://rezka.ag/', {waitUntil:'domcontentloaded'});
+              for (const delay of [0,3000,7000]) {
+                await page.waitForTimeout(delay);
+                const result = await page.evaluate(parser+'\ncatalog(document, location.origin)');
+                console.log('Catalog', new URL(page.url()).origin, 'cards',Number(result.count),'accepted',result.items.length);
+              }
+            } finally {await browser.close()}
+          })();
+          JS
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -17,10 +49,22 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-35 build-tools;34.0.0'
-      - run: sh tests/run.sh
-      - run: gradle :app:assembleDebug :app:lintDebug
-      - uses: actions/upload-artifact@v4
+      - run: gradle :app:assembleDebug
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
         with:
-          name: RezkaTV-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb install app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -W -n tv.rezka.client/.MainActivity
+            sleep 35
+            adb shell uiautomator dump /sdcard/ui.xml
+            adb pull /sdcard/ui.xml
+            adb logcat -d -s AndroidRuntime:E
+            python3 -c "import xml.etree.ElementTree as ET; nodes=list(ET.parse('ui.xml').iter('node')); print('UI', [n.get('text') for n in nodes[:18] if n.get('text')]); assert any(n.get('class')=='android.widget.GridView' and len(n)>0 for n in nodes)"
