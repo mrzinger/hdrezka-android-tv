@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">Rezka TV</string>
     <string name="seek_offset">%1$s%2$d sec</string>
+    <string name="buffering_progress">Буферизация… %1$d%%</string>
     <string name="region_blocked">Сайт сообщает, что это видео недоступно в вашем регионе. Нажмите «Назад» и выберите другое.</string>
     <string name="volume_level">Громкость %1$d%%</string>
 </resources>

@@ -166,11 +166,16 @@
         }
         return 0;
     }
+    // Chromium resumes a stalled video with at most about three seconds loaded ahead, often less.
+    const RESUME_SECONDS = 3;
     function playback(video) {
+        const until = bufferedUntil(video);
         return {
             paused: video.paused,
             buffering: !video.paused && !video.ended && !video.error && video.readyState < 3,
-            bufferedUntil: bufferedUntil(video),
+            bufferedUntil: until,
+            bufferingPercent: Math.round(100 *
+                Math.max(0, Math.min(1, (until - video.currentTime) / RESUME_SECONDS))),
             position: video.currentTime,
             duration: Number.isFinite(video.duration) ? video.duration : 0
         };
