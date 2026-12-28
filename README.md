@@ -38,7 +38,15 @@ Captured on an Android TV 14 emulator. Titles and available playback options dep
 
 The client skips catalog cards marked premium and hides recognized paid controls on the title page. If the selected translation requires a subscription, the app tries the first free translation. When only paid choices are detected, playback stays blocked. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site. If the site says a video is unavailable in your region, the title screen shows that explanation instead of starting playback.
 
-The catalog and title screen share a poster cache. The app keeps up to 24 MiB of decoded images in memory and up to 64 MiB of poster files in Android's cache directory. The app reuses saved posters for up to seven days. Server cache directives can shorten that period or prevent caching. Clearing the app cache in Android settings removes saved posters. Video streams are excluded.
+## Playback and storage
+
+The player saves eligible HTTPS video files and media segments as WebView reads them. It keeps up to **1 GiB** in Android's app cache, evicting the least recently used blocks first. Rewinding or reopening a title can reuse those bytes. The light blue timeline shows what the player has buffered for playback. It doesn't show everything saved on disk.
+
+Each quality has its own video data. Switching to 720p halfway through a movie doesn't make the cache download the first half in 720p. The site controls where playback resumes and how far ahead it loads. If playback keeps stalling, try a lower resolution under **Качество**.
+
+Reuse requires matching requests and explicit server permission to cache the response. Entries expire after at most 24 hours. Combining separate downloads requires a matching strong ETag. Changed stream links, requests with cookies or authentication, and unsupported players may require another download. The cache doesn't provide offline playback.
+
+The catalog and title screen share a separate poster cache of up to 24 MiB in memory and 64 MiB on disk. Posters can be reused for up to seven days, subject to server cache directives. Clearing the app cache in Android settings removes both video and poster files.
 
 Bookmarks stay on the TV and are not synced with a site account. They open on the address set in **Адрес**, so they keep working when you switch to a mirror with the same links. Uninstalling the app or clearing its data removes them.
 

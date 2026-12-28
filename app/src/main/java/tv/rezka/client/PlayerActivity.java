@@ -68,6 +68,10 @@ public class PlayerActivity extends Activity {
         buildPlaybackOverlay();
         String script = Site.script(this, "player");
         web.setWebViewClient(new Site.Client(host) {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return VideoRequests.intercept(getCacheDir(), host, request);
+            }
+
             @Override public void onPageStarted(WebView view, String link, android.graphics.Bitmap icon) {
                 pausedMenu = false;
                 clearPlaybackOverlay();
