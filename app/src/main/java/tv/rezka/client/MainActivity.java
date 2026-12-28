@@ -218,7 +218,12 @@ public class MainActivity extends Activity {
                 });
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
-                if (view == browser && req.isForMainFrame()) fail("Сайт недоступен. Проверьте сеть и адрес.");
+                if (view == browser && req.isForMainFrame()) {
+                    String message = "Ошибка WebView (" + error.getErrorCode() + ") " + error.getDescription();
+                    status.post(() -> {
+                        if (view == browser) fail(message);
+                    });
+                }
             }
         });
         browser.loadUrl(url);
