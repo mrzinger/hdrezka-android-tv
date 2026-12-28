@@ -117,12 +117,12 @@ public class MainActivity extends Activity {
         grid.setOnItemClickListener((parent, view, position, id) -> {
             JSONObject item = items.optJSONObject(position);
             if (item != null) startActivity(new Intent(this, PlayerActivity.class)
-                    .putExtra("url", item.optString("href")).putExtra("host", host));
+                    .putExtra("title", item.optString("title")).putExtra("url", item.optString("href")).putExtra("host", host));
         });
         content = new FrameLayout(this);
         content.addView(grid);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-        start("/");
+        startActivity(new Intent(this, PlayerActivity.class).putExtra("title","TV Test").putExtra("host",host).putExtra("url",host+"/film"));
     }
 
     private void prompt(boolean address) {
