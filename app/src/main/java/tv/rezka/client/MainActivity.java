@@ -20,11 +20,12 @@ import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
     private static final int MINT = 0xff57e4bd, DARK = 0xff101622, PANEL = 0xff202b3d;
-    private final ArrayDeque<String> pages = new ArrayDeque<>();
+    private final ArrayDeque<Place> pages = new ArrayDeque<>();
     private final ThreadPoolExecutor downloads = new ThreadPoolExecutor(
             4, 4, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(100),
             new ThreadPoolExecutor.DiscardOldestPolicy());
     private String host, current, next, parser;
+    private Place place;
     private WebView browser;
     private SearchDialog search;
     private GridView grid;
@@ -101,9 +102,9 @@ public class MainActivity extends Activity {
         action("Фильмы", () -> start("/films/"));
         action("Сериалы", () -> start("/series/"));
         action("Поиск", () -> { search = new SearchDialog(); search.show(); });
-        refresh = action("Обновить", () -> load(current));
+        refresh = action("Обновить", () -> load(grid.getAdapter() == null ? place : new Place(current)));
         action("Адрес", this::promptAddress);
-        more = action("Далее →", () -> { pages.push(current); load(next); });
+        more = action("Далее →", () -> { pages.push(place); load(new Place(next)); });
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(row, -1, dp(52));
@@ -118,7 +119,18 @@ public class MainActivity extends Activity {
         grid.setHorizontalSpacing(dp(14));
         grid.setVerticalSpacing(dp(14));
         grid.setSelector(android.R.color.transparent);
-        grid.setOnItemClickListener((parent, view, position, id) -> openTitle(items.optJSONObject(position)));
+        grid.setOnItemClickListener((parent, view, position, id) -> {
+            place.keep(position, view.getTop(), items);
+            openTitle(items.optJSONObject(position));
+        });
+        grid.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                // The view is missing until the grid lays out a new page.
+                if (view != null) place.moved(position, view.getTop(), grid.getNumColumns(), items);
+            }
+
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
         content = new FrameLayout(this);
         content.addView(grid);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -334,7 +346,7 @@ public class MainActivity extends Activity {
 
     private void start(String path) {
         pages.clear();
-        load(host + path);
+        load(new Place(host + path));
     }
 
     private void disposeBrowser() {
@@ -347,10 +359,12 @@ public class MainActivity extends Activity {
         old.destroy();
     }
 
-    private void load(String url) {
+    private void load(Place target) {
+        String url = target.url;
         if (!host.equals(Site.origin(url))) return;
         int token = ++generation;
         disposeBrowser();
+        place = target;
         current = url;
         refresh.requestFocus();
         more.setVisibility(View.GONE);
@@ -446,7 +460,7 @@ public class MainActivity extends Activity {
                         disposeBrowser();
                         grid.setAdapter(new Cards());
                         grid.requestFocus();
-                        grid.setSelection(0);
+                        grid.setSelectionFromTop(place.find(items), place.top());
                     } catch (JSONException e) { fail("Не удалось прочитать каталог"); }
                 });
             }
