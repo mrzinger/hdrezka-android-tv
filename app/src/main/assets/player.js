@@ -109,7 +109,20 @@
     }
     let preferred, lastChoice;
     const switching = [];
+    // The site can briefly keep the paid translation's qualities after a free one is selected.
+    const PAID_GRACE = 5000;
+    let paidSince = null;
+    // Returns whether playback may start. A false result can also mean a free option is still loading.
     function prepare() {
+        const state = selectFree();
+        if (state !== 'paid') paidSince = null;
+        else if (paidSince === null) paidSince = Date.now();
+        return state === 'ready';
+    }
+    function paidOnly() {
+        return paidSince !== null && Date.now() - paidSince >= PAID_GRACE;
+    }
+    function selectFree() {
         for (let group = 0; group < QUALITY; group++) {
             const items = pageOptions(group);
             if (!items.some(item => item.locked)) {
@@ -117,14 +130,14 @@
                 continue;
             }
             const available = free(items);
-            if (!available.length) return false;
+            if (!available.length) return 'paid';
             if (!available.some(item => item.active)) {
                 // A translation change can asynchronously replace seasons, episodes and qualities.
                 if (switching[group] !== available[0].node) {
                     switching[group] = available[0].node;
                     available[0].pick();
                 }
-                return false;
+                return 'switching';
             }
             switching[group] = null;
         }
@@ -133,7 +146,7 @@
         const locked = items.some(item => item.locked && item.active);
         if (!available.length) {
             lastChoice = null;
-            return !items.some(item => item.locked);
+            return items.some(item => item.locked) ? 'paid' : 'ready';
         }
         const ranked = available.filter(resolution).sort((a, b) => resolution(b) - resolution(a));
         const target = available.find(item => item.label === preferred) ||
@@ -146,9 +159,9 @@
             try {
                 target.pick();
                 lastChoice = change;
-            } catch (_) { return !locked; }
+            } catch (_) { /* Retry on the next check. */ }
         }
-        return !locked;
+        return locked ? 'switching' : 'ready';
     }
     let previous, picture;
     function selectVideo(box) {
@@ -250,7 +263,7 @@
             const groups = selectors.map((_, i) => options(i));
             const region = regionBlocked(box, video);
             return {
-                ready: !!box && !blocked && !region, blocked, regionBlocked: region,
+                ready: !!box && !blocked && !region, blocked, paidOnly: paidOnly(), regionBlocked: region,
                 groups: groups.map(items => items.length),
                 episodeLabel: blocked ? '' : episodeLabel(groups),
                 hasFrame: hasFrame(video),
