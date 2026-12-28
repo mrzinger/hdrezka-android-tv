@@ -117,7 +117,7 @@ public class MainActivity extends Activity {
         grid.setOnItemClickListener((parent, view, position, id) -> {
             JSONObject item = items.optJSONObject(position);
             if (item != null) startActivity(new Intent(this, PlayerActivity.class)
-                    .putExtra("url", item.optString("href")).putExtra("host", host));
+                    .putExtra("title", item.optString("title")).putExtra("url", item.optString("href")).putExtra("host", host));
         });
         content = new FrameLayout(this);
         content.addView(grid);
