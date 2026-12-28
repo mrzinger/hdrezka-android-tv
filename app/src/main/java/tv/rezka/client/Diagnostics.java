@@ -89,14 +89,26 @@ final class Diagnostics {
         AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle("Диагностика · " + origin)
                 .setMessage("Rezka TV " + BuildConfig.VERSION_NAME + "  ·  Android " + Build.VERSION.RELEASE
-                        + "  ·  WebView " + version + "\nСначала новые события. ↑ ↓ — прокрутка.")
+                        + "  ·  WebView " + version + "\n↑ ↓ — прокрутка     ← → — выбор кнопки")
                 .setView(scroll)
                 .setPositiveButton("Закрыть", null)
                 .setNegativeButton("Проверить DNS", null)
                 .setNeutralButton("Очистить", null)
                 .create();
         dialog.setOnDismissListener(d -> { if (output.get() == log) output.clear(); });
+        int[] actions = {AlertDialog.BUTTON_NEUTRAL, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE};
         dialog.setOnKeyListener((d, key, event) -> {
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    int selected = actions.length - 1;
+                    for (int i = 0; i < actions.length; i++) {
+                        if (dialog.getButton(actions[i]).hasFocus()) selected = i;
+                    }
+                    int step = key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
+                    dialog.getButton(actions[(selected + step + actions.length) % actions.length]).requestFocus();
+                }
+                return true;
+            }
             if (key != KeyEvent.KEYCODE_DPAD_UP && key != KeyEvent.KEYCODE_DPAD_DOWN) return false;
             if (event.getAction() == KeyEvent.ACTION_DOWN)
                 scroll.smoothScrollBy(0, (key == KeyEvent.KEYCODE_DPAD_UP ? -3 : 3) * inset);
@@ -105,6 +117,7 @@ final class Diagnostics {
         output = new WeakReference<>(log);
         render();
         dialog.show();
+        for (int action : actions) dialog.getButton(action).setFocusableInTouchMode(true);
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
             scroll.scrollTo(0, 0);
             checkDns(origin);
