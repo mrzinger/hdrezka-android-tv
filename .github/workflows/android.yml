@@ -25,10 +25,6 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
   playback:
-    strategy:
-      fail-fast: false
-      matrix:
-        boot: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -47,7 +43,7 @@ jobs:
           packages: 'platforms;android-35 build-tools;34.0.0'
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -61,11 +57,11 @@ jobs:
           target: default
           script: |
             adb shell wm size 960x540
-            sh tests/playback.sh || { adb logcat -d -b crash | tail -120; echo SYSTEM-LOG; adb logcat -d -b main,system | grep -E 'PlaybackTest|TestRunner|chromium|cr_|rezka|Process .*(died|exited)|Killing|Force stopping|WebViewUpdate|webview|lowmemory' | tail -150; exit 1; }
+            sh tests/playback.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: playback-report-${{ matrix.boot }}
+          name: playback-report
           path: |
             app/build/reports/androidTests
             app/build/outputs/androidTest-results
