@@ -5,8 +5,9 @@ Unofficial Russian-language Android TV client for Android 8.0 and newer. It need
 ## Using the remote
 
 - Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link.
-- Open a title with OK. The site handles video playback, language and episode selection. Move the pointer with the arrows and press OK to click. Hold Up or Down at the screen edge to scroll.
-- Back leaves fullscreen, then closes the title. In the catalog it returns through previous pages and then to the home screen.
+- Open a title with OK. Use Left and Right to select **Смотреть**, **Озвучка**, **Сезон**, **Серия** or **Страница**. The app only shows selection menus when it finds matching options on the site.
+- During playback, OK toggles playback and Left or Right seeks ten seconds. Up, Down or Back returns to the controls. Back from the controls closes the title. If the site enters fullscreen, Back exits fullscreen first.
+- Some embedded players restrict direct controls and timing. Choose **Страница** to use the original site with a pointer. Move with the arrows, press OK to click, and hold Up or Down at the screen edge to scroll.
 
 The client skips catalog cards marked premium and hides recognized paid controls on the title page. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site.
 

@@ -77,7 +77,8 @@ public class PlayerActivity extends Activity {
     private final String[] groups = {"Озвучка", "Сезон", "Серия"};
     private final TextView[] choices = new TextView[3];
     private LinearLayout panel;
-    private TextView play, note, original;
+    private TextView play, note, original, position;
+    private ProgressBar progress;
     private boolean pointer, ready, resumed;
     private final Runnable poll = this::refreshPanel;
 
@@ -95,7 +96,7 @@ public class PlayerActivity extends Activity {
 
     private TextView button(LinearLayout row, String name, Runnable action) {
         TextView t = text(name, 16);
-        t.setFocusable(true);
+        t.setFocusableInTouchMode(true);
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(13), 0, dp(13), 0);
         t.setOnClickListener(v -> action.run());
@@ -123,6 +124,13 @@ public class PlayerActivity extends Activity {
         TextView title = text(getIntent().getStringExtra("title"), 27);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         panel.addView(title, -1, dp(42));
+        position = text("", 15);
+        position.setVisibility(View.GONE);
+        panel.addView(position, -1, dp(24));
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff57e4bd));
+        progress.setVisibility(View.GONE);
+        panel.addView(progress, -1, dp(12));
         note = text("Загрузка плеера…", 15);
         note.setTextColor(0xffccd7e9);
         panel.addView(note, -1, dp(38));
@@ -154,6 +162,10 @@ public class PlayerActivity extends Activity {
         refreshPanel();
     }
 
+    private String timestamp(int seconds) {
+        return String.format(java.util.Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    }
+
     private void refreshPanel() {
         panel.removeCallbacks(poll);
         if (!resumed || panel.getVisibility() != View.VISIBLE) return;
@@ -162,6 +174,17 @@ public class PlayerActivity extends Activity {
             try {
                 JSONObject state = new JSONObject(result);
                 boolean found = state.getBoolean("ready");
+                int duration = state.optInt("duration");
+                int elapsed = state.optInt("position");
+                progress.setVisibility(duration > 0 ? View.VISIBLE : View.GONE);
+                position.setVisibility(progress.getVisibility());
+                if (duration > 0) {
+                    progress.setMax(duration);
+                    progress.setProgress(elapsed);
+                    position.setText(timestamp(elapsed) + "   /   " + timestamp(duration));
+                }
+                play.setText(state.optBoolean("playing") ? "К видео" :
+                        elapsed > 0 && elapsed < duration ? "▶ Продолжить" : "▶ Смотреть");
                 if (found != ready) {
                     ready = found;
                     if (ready) {
@@ -264,6 +287,21 @@ public class PlayerActivity extends Activity {
         int key = event.getKeyCode();
         if (!pointer && key != KeyEvent.KEYCODE_MENU) {
             boolean watching = panel.getVisibility() != View.VISIBLE;
+            if (!watching && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                if (down) {
+                    View[] buttons = {play, choices[0], choices[1], choices[2], original};
+                    int index = 0;
+                    for (int i = 0; i < buttons.length; i++) {
+                        if (buttons[i].hasFocus()) index = i;
+                    }
+                    int direction = key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
+                    do {
+                        index = (index + direction + buttons.length) % buttons.length;
+                    } while (buttons[index].getVisibility() != View.VISIBLE);
+                    buttons[index].requestFocus();
+                }
+                return true;
+            }
             String command = null;
             int seconds = 0;
             switch (key) {

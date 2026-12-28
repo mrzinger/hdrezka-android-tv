@@ -36,11 +36,18 @@ jobs:
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n tv.rezka.client/.MainActivity
             sleep 8
+            adb shell uiautomator dump /sdcard/before.xml
+            adb pull /sdcard/before.xml
+            cat before.xml
             adb shell input keyevent KEYCODE_DPAD_RIGHT
+            adb shell uiautomator dump /sdcard/right.xml
+            adb pull /sdcard/right.xml
+            cat right.xml
             adb shell input keyevent KEYCODE_DPAD_CENTER
             sleep 2
             adb shell uiautomator dump /sdcard/ui.xml
             adb pull /sdcard/ui.xml
+            cat ui.xml
             adb logcat -d -s AndroidRuntime:E
             python3 -c "import xml.etree.ElementTree as ET; labels=[n.get('text') for n in ET.parse('ui.xml').iter('node')]; print('UI', labels[:30]); assert 'Free track' in labels and 'Paid track' not in labels"
             adb shell input keyevent KEYCODE_DPAD_CENTER

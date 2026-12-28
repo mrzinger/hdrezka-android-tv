@@ -52,11 +52,13 @@
             if (item) item.click();
             return !!item;
         }
+        const video = box && (box.matches('video') ? box : box.querySelector('video'));
         if (action === 'status') return {
-            ready: !!box, groups: selectors.map((_, i) => options(i).length)
+            ready: !!box, groups: selectors.map((_, i) => options(i).length),
+            playing: !!video && !video.paused,
+            position: video ? video.currentTime : 0,
+            duration: video && Number.isFinite(video.duration) ? video.duration : 0
         };
-        if (!box) return false;
-        const video = box.matches('video') ? box : box.querySelector('video');
         if (!video) return false;
         if (action === 'seek') {
             if (!Number.isFinite(video.duration)) return false;
