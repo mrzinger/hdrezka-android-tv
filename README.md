@@ -1,0 +1,28 @@
+# Rezka TV
+
+Unofficial Russian-language Android TV client for Android 8.0 and newer. It needs an up-to-date Android System WebView. The app starts at `https://hdrezka.ag`. Use **Адрес** to set a trusted HTTPS site that uses the same catalog markup. Only the host is saved. Cross-host top-level redirects are blocked.
+
+## Using the remote
+
+- Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link.
+- Open a title with OK. The site handles video playback, language and episode selection. Move the pointer with the arrows and press OK to click. Hold Up or Down at the screen edge to scroll.
+- Back leaves fullscreen, then closes the title. In the catalog it returns through previous pages and then to the home screen.
+
+The client skips catalog cards marked premium and hides recognized paid controls on the title page. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site.
+
+## Build and install
+
+Use JDK 17, Gradle 8.9, Android SDK Platform 35 and Build Tools 34.0.0. Set `ANDROID_HOME` to the SDK path or set `sdk.dir` in local.properties. From the project root run
+
+```sh
+gradle :app:assembleDebug :app:lintDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The Android TV workflow in GitHub Actions also builds a **RezkaTV-debug** artifact on push, pull request or manual dispatch. The repository uses an installed Gradle distribution.
+
+## Verification
+
+Run `sh tests/run.sh` with Node.js available. The fixture tests exercise catalog parsing and player setup without contacting the site.
+
+On an Android TV device, check focus visibility across rows, search with the TV keyboard, open a free title, select an episode, play in fullscreen and return with Back. Test a failed address and recovery through **Адрес**. If the site layout changes, update the selectors in `app/src/main/assets/`.
