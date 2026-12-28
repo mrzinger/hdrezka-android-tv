@@ -109,7 +109,7 @@ public class PlayerActivity extends Activity {
     private final String[] groups = {"Озвучка", "Сезон", "Серия", "Качество"};
     private final TextView[] choices = new TextView[groups.length];
     private LinearLayout panel;
-    private TextView play, note, original, seekLabel, volumeLabel;
+    private TextView play, note, bookmark, original, seekLabel, volumeLabel;
     private Timeline panelTimeline, playbackTimeline;
     private LinearLayout buffering;
     private final Runnable checkBuffering = this::checkBuffering;
@@ -177,6 +177,8 @@ public class PlayerActivity extends Activity {
             choices[i] = button(row, groups[i], () -> choose(group));
             choices[i].setVisibility(View.GONE);
         }
+        bookmark = button(row, "", this::toggleBookmark);
+        labelBookmark(Bookmarks.load(this).contains(getIntent().getStringExtra("url")));
         original = button(row, "Страница", () -> {
             hidePoster();
             pointer = true;
@@ -188,6 +190,20 @@ public class PlayerActivity extends Activity {
         root.addView(panel, -1, -1);
         play.requestFocus();
     }
+
+    private void toggleBookmark() {
+        Bookmarks bookmarks = Bookmarks.load(this);
+        JSONObject item = new JSONObject();
+        try {
+            item.put("href", getIntent().getStringExtra("url"));
+            for (String key : new String[]{"title", "info", "image"})
+                item.put(key, getIntent().getStringExtra(key));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+        labelBookmark(bookmarks.toggle(item));
+        bookmarks.save(this);
+    }
+
+    private void labelBookmark(boolean saved) { bookmark.setText(saved ? "★ В закладках" : "☆ В закладки"); }
 
     private class Timeline extends LinearLayout {
         private final TextView position = text("", 15);
@@ -540,7 +556,7 @@ public class PlayerActivity extends Activity {
             }
             if (!watching && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
                 if (down) {
-                    View[] buttons = {play, choices[0], choices[1], choices[2], choices[3], original};
+                    View[] buttons = {play, choices[0], choices[1], choices[2], choices[3], bookmark, original};
                     int index = 0;
                     for (int i = 0; i < buttons.length; i++) {
                         if (buttons[i].hasFocus()) index = i;

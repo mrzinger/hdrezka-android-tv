@@ -20,6 +20,7 @@ import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
     private static final int MINT = 0xff57e4bd, DARK = 0xff101622, PANEL = 0xff202b3d;
+    private static final String BOOKMARKS = "bookmarks:";
     private final ArrayDeque<String> pages = new ArrayDeque<>();
     private final ThreadPoolExecutor downloads = new ThreadPoolExecutor(
             4, 4, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(100),
@@ -28,7 +29,8 @@ public class MainActivity extends Activity {
     private WebView browser;
     private SearchDialog search;
     private GridView grid;
-    private TextView status, more, refresh;
+    private TextView status, more, refresh, saved;
+    private Bookmarks bookmarks;
     private JSONArray items = new JSONArray();
     private LinearLayout bar;
     private SharedPreferences prefs;
@@ -86,6 +88,7 @@ public class MainActivity extends Activity {
         }
         host = prefs.getString("host", "https://rezka.ag");
         parser = Site.script(this, "catalog");
+        bookmarks = Bookmarks.load(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(DARK);
@@ -101,6 +104,7 @@ public class MainActivity extends Activity {
         action("Фильмы", () -> start("/films/"));
         action("Сериалы", () -> start("/series/"));
         action("Поиск", () -> { search = new SearchDialog(); search.show(); });
+        saved = action("Закладки", () -> { pages.clear(); load(BOOKMARKS); });
         refresh = action("Обновить", () -> load(current));
         action("Адрес", this::promptAddress);
         more = action("Далее →", () -> { pages.push(current); load(next); });
@@ -119,6 +123,10 @@ public class MainActivity extends Activity {
         grid.setVerticalSpacing(dp(14));
         grid.setSelector(android.R.color.transparent);
         grid.setOnItemClickListener((parent, view, position, id) -> openTitle(items.optJSONObject(position)));
+        grid.setOnItemLongClickListener((parent, view, position, id) -> {
+            toggleBookmark(items.optJSONObject(position));
+            return true;
+        });
         content = new FrameLayout(this);
         content.addView(grid);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -129,11 +137,37 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         updater.resume();
+        // The title screen may have changed the list.
+        bookmarks = Bookmarks.load(this);
+        refreshBookmarks();
+    }
+
+    private void toggleBookmark(JSONObject item) {
+        if (item == null || !host.equals(Site.origin(item.optString("href")))) return;
+        boolean added = bookmarks.toggle(item);
+        bookmarks.save(this);
+        Toast.makeText(this, added ? "Добавлено в закладки" : "Удалено из закладок", Toast.LENGTH_SHORT).show();
+        refreshBookmarks();
+    }
+
+    private void refreshBookmarks() {
+        if (BOOKMARKS.equals(current)) showBookmarks(grid.getSelectedItemPosition());
+        else if (grid.getAdapter() != null) ((Cards) grid.getAdapter()).notifyDataSetChanged();
+    }
+
+    private void showBookmarks(int position) {
+        items = bookmarks.list(host);
+        status.setText(items.length() == 0
+                ? "Закладок пока нет. Удерживайте OK на постере, чтобы добавить."
+                : "Закладки     •     " + items.length() + " видео");
+        if (items.length() == 0 && grid.hasFocus()) saved.requestFocus();
+        grid.setAdapter(new Cards());
+        grid.setSelection(Math.max(0, Math.min(position, items.length() - 1)));
     }
 
     private void openTitle(JSONObject item) {
         if (item != null) startActivity(new Intent(this, PlayerActivity.class)
-                .putExtra("image", item.optString("image"))
+                .putExtra("image", item.optString("image")).putExtra("info", item.optString("info"))
                 .putExtra("title", item.optString("title")).putExtra("url", item.optString("href")).putExtra("host", host));
     }
 
@@ -348,6 +382,17 @@ public class MainActivity extends Activity {
     }
 
     private void load(String url) {
+        if (BOOKMARKS.equals(url)) {
+            generation++;
+            disposeBrowser();
+            current = url;
+            more.setVisibility(View.GONE);
+            downloads.getQueue().clear();
+            showBookmarks(0);
+            if (items.length() == 0) saved.requestFocus();
+            else grid.requestFocus();
+            return;
+        }
         if (!host.equals(Site.origin(url))) return;
         int token = ++generation;
         disposeBrowser();
@@ -490,7 +535,16 @@ public class MainActivity extends Activity {
             ImageView poster = new ImageView(MainActivity.this);
             poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
             poster.setBackgroundColor(0xff162031);
-            card.addView(poster, -1, dp(201));
+            FrameLayout cover = new FrameLayout(MainActivity.this);
+            cover.addView(poster, -1, -1);
+            if (bookmarks.contains(item.optString("href"))) {
+                TextView badge = label("★", 16, MINT);
+                badge.setGravity(Gravity.CENTER);
+                badge.setBackgroundColor(0xcc101622);
+                badge.setContentDescription("В закладках");
+                cover.addView(badge, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP | Gravity.END));
+            }
+            card.addView(cover, -1, dp(201));
             card.addView(label(item.optString("title"), 15, Color.WHITE), -1, dp(28));
             card.addView(label(item.optString("info"), 12, 0xffb3c1d6), -1, dp(18));
             String url = item.optString("image");
