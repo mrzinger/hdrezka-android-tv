@@ -57,7 +57,8 @@ jobs:
         with:
           api-level: 33
           arch: x86_64
-          target: google_apis
+          # The google_apis image restarts Play services after boot, which kills the app under test.
+          target: default
           script: |
             adb shell wm size 960x540
             sh tests/playback.sh || { adb logcat -d -b crash | tail -120; echo SYSTEM-LOG; adb logcat -d -b main,system | grep -E 'PlaybackTest|TestRunner|chromium|cr_|rezka|Process .*(died|exited)|Killing|Force stopping|WebViewUpdate|webview|lowmemory' | tail -150; exit 1; }
