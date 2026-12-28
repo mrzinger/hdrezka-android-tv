@@ -17,6 +17,7 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.HttpsURLConnection;
 
 final class AppUpdater {
@@ -106,11 +107,10 @@ final class AppUpdater {
     private void download(Release release) {
         busy = true;
         ProgressBar progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        AtomicBoolean cancelled = new AtomicBoolean();
         dialog = new AlertDialog.Builder(activity).setTitle("Загрузка " + release.version)
                 .setView(progress).setCancelable(false)
-                .setNegativeButton("Отмена", (d, w) -> progress.setEnabled(false)).show();
-        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
-        dialog.setOnDismissListener(d -> cancelled.set(true));
+                .setNegativeButton("Отмена", (d, w) -> cancelled.set(true)).show();
         worker.execute(() -> {
             File dir = new File(activity.getCacheDir(), "updates");
             File apk = new File(dir, "RezkaTV.apk");
@@ -155,14 +155,13 @@ final class AppUpdater {
     @SuppressWarnings("deprecation")
     private boolean verify(File apk, Release release) throws PackageManager.NameNotFoundException {
         PackageManager pm = activity.getPackageManager();
-        boolean modern = Build.VERSION.SDK_INT >= 28;
-        int flags = modern ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
         PackageInfo installed = pm.getPackageInfo(activity.getPackageName(), flags);
         PackageInfo candidate = pm.getPackageArchiveInfo(apk.getPath(), flags);
         if (candidate == null) return false;
-        android.content.pm.Signature[] ours = modern ? installed.signingInfo.getApkContentsSigners() : installed.signatures;
-        android.content.pm.Signature[] theirs = modern ? candidate.signingInfo.getApkContentsSigners() : candidate.signatures;
-        return release.matches(candidate.packageName, modern ? candidate.getLongVersionCode() : candidate.versionCode,
+        android.content.pm.Signature[] ours = Build.VERSION.SDK_INT >= 28 ? installed.signingInfo.getApkContentsSigners() : installed.signatures;
+        android.content.pm.Signature[] theirs = Build.VERSION.SDK_INT >= 28 ? candidate.signingInfo.getApkContentsSigners() : candidate.signatures;
+        return release.matches(candidate.packageName, Build.VERSION.SDK_INT >= 28 ? candidate.getLongVersionCode() : candidate.versionCode,
                 candidate.versionName, ours != null && ours.length == 1 && Arrays.equals(ours, theirs));
     }
 
