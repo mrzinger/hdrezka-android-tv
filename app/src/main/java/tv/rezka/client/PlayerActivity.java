@@ -220,14 +220,28 @@ public class PlayerActivity extends Activity {
                     names[i] = labels.getString(i);
                     if (names[i].startsWith("✓")) selected = i;
                 }
-                new AlertDialog.Builder(this).setTitle(groups[group])
+                AlertDialog picker = new AlertDialog.Builder(this).setTitle(groups[group])
                         .setSingleChoiceItems(names, selected, (dialog, index) -> {
                             dialog.dismiss();
                             web.evaluateJavascript("window.rezkaTV('pick'," + group + "," + index + ")", null);
                             note.setText(groups[group] + " · " + names[index]);
                             play.requestFocus();
                             panel.postDelayed(poll, 500);
-                        }).show();
+                        }).create();
+                ListView list = picker.getListView();
+                list.setFocusableInTouchMode(true);
+                picker.setOnKeyListener((dialog, key, event) -> {
+                    if (key != KeyEvent.KEYCODE_DPAD_CENTER && key != KeyEvent.KEYCODE_ENTER) return false;
+                    if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                        int index = list.getSelectedItemPosition();
+                        if (index < 0) index = list.getCheckedItemPosition();
+                        if (index >= 0) list.performItemClick(null, index, list.getItemIdAtPosition(index));
+                    }
+                    return true;
+                });
+                picker.show();
+                list.requestFocus();
+                list.setSelection(selected);
             } catch (JSONException ignored) { refreshPanel(); }
         });
     }
