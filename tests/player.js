@@ -93,8 +93,12 @@ function checkPlayer() {
         throw Error('show only continuous buffer on both timelines');
     ranges[0][1] = 9;
     if (tv('playback').bufferedUntil !== 9) throw Error('buffer grows while paused');
+    if (tv('playback').bufferingPercent !== 100) throw Error('cap buffering progress');
+    ranges[0][1] = 4.5;
+    if (tv('playback').bufferingPercent !== 50) throw Error('partial buffering progress');
     video.currentTime = 10;
     if (tv('playback').bufferedUntil !== 0) throw Error('no buffer across a gap');
+    if (tv('playback').bufferingPercent !== 0) throw Error('no buffering progress inside a gap');
     if (tv('seek', 10).bufferedUntil !== 24) throw Error('buffer after seek');
     video.currentTime = 3;
     video.buffered = {length: 0};

@@ -112,6 +112,8 @@ public class PlayerActivity extends Activity {
     private TextView play, note, original, seekLabel, volumeLabel;
     private Timeline panelTimeline, playbackTimeline;
     private LinearLayout buffering;
+    private TextView bufferingLabel;
+    private ProgressBar bufferingProgress;
     private final Runnable checkBuffering = this::checkBuffering;
     private int overlayGeneration, volumeGeneration;
     private boolean pointer, ready, resumed, pausedMenu;
@@ -230,9 +232,15 @@ public class PlayerActivity extends Activity {
         ProgressBar spinner = new ProgressBar(this);
         spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xff57e4bd));
         buffering.addView(spinner, dp(28), dp(28));
-        TextView label = text("Буферизация…", 18);
-        label.setPadding(dp(12), 0, 0, 0);
-        buffering.addView(label);
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(dp(12), 0, 0, 0);
+        bufferingLabel = text("", 18);
+        column.addView(bufferingLabel, -1, -2);
+        bufferingProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bufferingProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff57e4bd));
+        column.addView(bufferingProgress, -1, dp(12));
+        buffering.addView(column, dp(210), -2);
         buffering.setVisibility(View.GONE);
         root.addView(buffering, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
@@ -320,6 +328,11 @@ public class PlayerActivity extends Activity {
             try {
                 JSONObject state = new JSONObject(result);
                 waiting = state.optBoolean("buffering");
+                if (waiting) {
+                    int percent = state.optInt("bufferingPercent");
+                    bufferingLabel.setText(getString(R.string.buffering_progress, percent));
+                    bufferingProgress.setProgress(percent);
+                }
                 if (playbackTimeline.getVisibility() == View.VISIBLE)
                     playbackTimeline.update(state, state.optBoolean("paused"));
             } catch (JSONException ignored) { /* Embedded player or no video. */ }
