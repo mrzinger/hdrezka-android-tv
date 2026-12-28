@@ -25,6 +25,10 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
   playback:
+    strategy:
+      fail-fast: false
+      matrix:
+        boot: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -56,12 +60,11 @@ jobs:
           target: google_apis
           script: |
             adb shell wm size 960x540
-            sh tests/playback.sh || { adb logcat -d -b crash; adb logcat -d -s PlaybackTest chromium; exit 1; }
-            sh tests/repeat.sh
+            sh tests/playback.sh || { adb logcat -d -b crash | tail -120; echo SYSTEM-LOG; adb logcat -d -b main,system | grep -E 'PlaybackTest|TestRunner|chromium|cr_|rezka|Process .*(died|exited)|Killing|Force stopping|WebViewUpdate|webview|lowmemory' | tail -150; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: playback-report
+          name: playback-report-${{ matrix.boot }}
           path: |
             app/build/reports/androidTests
             app/build/outputs/androidTest-results
