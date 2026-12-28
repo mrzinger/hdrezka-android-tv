@@ -56,7 +56,8 @@ jobs:
           target: google_apis
           script: |
             adb shell wm size 960x540
-            sh tests/playback.sh
+            sh tests/playback.sh || { adb logcat -d -b crash; adb logcat -d -s PlaybackTest chromium; exit 1; }
+            sh tests/repeat.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
