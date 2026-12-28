@@ -85,8 +85,13 @@ jobs:
           script: |
             adb shell wm size 960x540
             adb install app/build/outputs/apk/debug/app-debug.apk
+            sleep 20
             adb shell am start -W -n tv.rezka.client/.MainActivity
-            sleep 38
+            sleep 14
+            adb shell uiautomator dump /sdcard/initial.xml
+            adb pull /sdcard/initial.xml
+            if grep -q ERR_NAME_NOT_RESOLVED initial.xml; then adb shell am force-stop tv.rezka.client && adb shell am start -W -n tv.rezka.client/.MainActivity; fi
+            sleep 32
             adb shell uiautomator dump /sdcard/live.xml
             adb pull /sdcard/live.xml
             python3 -c "import xml.etree.ElementTree as ET; print('Live catalog', [n.get('text') for n in ET.parse('live.xml').iter('node') if n.get('text')][:11])"
@@ -104,12 +109,10 @@ jobs:
             sleep 14
             adb exec-out screencap -p > later.png
             adb logcat -d -v raw -s TVFrame:I | tail -6
-            adb shell am force-stop tv.rezka.client
-            adb shell am start -W -n tv.rezka.client/.MainActivity --ez fixture true
-            sleep 8
-            python3 check.py
+            adb logcat -d -v raw -s TVFrame:I > telemetry.txt
+            python3 -c "import json; frames=[json.loads(line) for line in open('telemetry.txt') if line.startswith('[')]; assert any(len(x)>10 and x[0]>1 and x[2]>5 and x[4]>0 and x[8]>0 and x[9]>0 and x[10]=='visible' for x in frames), 'No live video frames confirmed'"
       - if: always()
         run: |
-          for shot in live.png later.png screen.png; do
+          for shot in live.png later.png; do
             ffmpeg -loglevel error -i "$shot" -vf scale=160:90 -f rawvideo -pix_fmt rgb24 - | python3 -c "import sys; p=sys.stdin.buffer.read(); print('Colored pixels',sum(max(p[i:i+3])-min(p[i:i+3])>90 for i in range(0,len(p),3)))"
           done
