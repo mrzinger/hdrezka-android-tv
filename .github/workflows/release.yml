@@ -1,0 +1,56 @@
+name: Signed release
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0'
+      - run: sh tests/run.sh
+      - run: gradle :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease
+      - name: Test packaging with a disposable key
+        if: github.event_name == 'pull_request'
+        run: bash .github/package-release.sh
+      - name: Sign release
+        if: github.event_name == 'push'
+        env:
+          REZKATV_SIGNING_KEY: ${{ secrets.REZKATV_SIGNING_KEY }}
+        run: bash .github/package-release.sh
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: signed-release
+          path: |
+            RezkaTV.apk
+            update.json
+  publish:
+    needs: package
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" RezkaTV.apk update.json \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Rezka TV $GITHUB_REF_NAME"

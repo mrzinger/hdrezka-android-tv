@@ -35,3 +35,28 @@ The Android TV workflow in GitHub Actions also builds a **RezkaTV-debug** artifa
 Run `sh tests/run.sh` with Node.js available. The fixture tests exercise catalog parsing and player setup without contacting the site.
 
 On an Android TV device, check focus visibility across rows, search with the TV keyboard, open a free title, select an episode, play in fullscreen and return with Back. Test a failed address and recovery through **Адрес**. If the site layout changes, update the selectors in `app/src/main/assets/`.
+
+## Installing and updating a release
+
+Download **RezkaTV.apk** from the [latest GitHub release](https://github.com/mrzinger/hdrezka-android-tv/releases/latest) and install it on the TV. If a debug build is installed, uninstall it first. This clears its settings. Keep the signed build installed for future updates.
+
+Release builds check GitHub on startup. Choose **Проверить обновления** for a manual check and **Обновить** to download. If Android opens settings, allow Rezka TV to install unknown apps and press Back. Confirm the Android installer prompt. TV firmware or device policy can block sideloading. Debug builds only check manually and cannot install release updates.
+
+The updater reads update.json from the latest public release. It downloads the APK from that version's tag, independently of the configured catalog address. It checks size, SHA-256, package ID, version name, increasing version code and the installed signing certificate before opening Android's installer. A missing release or network error is quiet on startup.
+
+## Publishing
+
+After merging, tag the tested commit with v followed by the exact versionName from app/build.gradle. The first signed release uses the following commands on an up-to-date main branch.
+
+```sh
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+For each subsequent release increase both versionCode and versionName (three numeric components). Use a new tag each time. The Signed release workflow tests and builds the app, verifies the tag, signs and verifies the APK, then publishes RezkaTV.apk and update.json together. Pull requests test packaging with a temporary key and skip publishing.
+
+The repository secret REZKATV_SIGNING_KEY holds the base64-encoded DER PKCS#8 private key matching .github/release.pem. Keep an encrypted backup outside the repository. Never commit the private key. Restrict write and tag access to trusted maintainers. To restore the secret from a backup, run the following command from a trusted checkout.
+
+```sh
+base64 < /path/to/release.pk8 | gh secret set REZKATV_SIGNING_KEY
+```
