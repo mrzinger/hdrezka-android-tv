@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private int generation;
     private FrameLayout content;
+    private AppUpdater updater;
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
@@ -108,6 +109,8 @@ public class MainActivity extends Activity {
         root.addView(row, -1, dp(52));
         status = label("", 15, 0xffb3c1d6);
         row.addView(status, new LinearLayout.LayoutParams(0, -1, 1));
+        updater = new AppUpdater(this);
+        action(row, "Проверить обновления", () -> updater.check(true));
         action(row, "Диагностика", () -> Diagnostics.show(this, host));
         grid = new GridView(this);
         grid.setNumColumns(5);
@@ -123,6 +126,12 @@ public class MainActivity extends Activity {
         content.addView(grid);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         start("/");
+        if (state == null && !BuildConfig.DEBUG) updater.check(false);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        updater.resume();
     }
 
     private void prompt(boolean address) {
@@ -366,6 +375,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         generation++;
         disposeBrowser();
+        updater.close();
         downloads.shutdownNow();
         super.onDestroy();
     }
