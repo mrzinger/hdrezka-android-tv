@@ -109,6 +109,7 @@ public class MainActivity extends Activity {
         root.addView(row, -1, dp(52));
         status = label("", 15, 0xffb3c1d6);
         row.addView(status, new LinearLayout.LayoutParams(0, -1, 1));
+        row.addView(label("v" + BuildConfig.VERSION_NAME, 13, 0xffb3c1d6));
         updater = new AppUpdater(this);
         action(row, "Проверить обновления", () -> updater.check(true));
         action(row, "Диагностика", () -> Diagnostics.show(this, host));
