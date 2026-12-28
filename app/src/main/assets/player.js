@@ -36,6 +36,11 @@
         return document.querySelector('#cdnplayer') || document.querySelector('#player') ||
             document.querySelector('.b-player') || document.querySelector('video');
     }
+    // The site keeps its player box on a region-blocked title and puts this message inside it.
+    function regionBlocked(box, video) {
+        return !!box && !video &&
+            /видео\s+не\s*доступно\s+в\s+вашем\s+регионе/i.test(box.innerText || '');
+    }
     const selectors = [
         '.b-translator__item',
         '#simple-seasons-tabs li, .b-simple_season__item',
@@ -238,8 +243,10 @@
             (action === 'toggle' && (!video || video.paused))) && !prepare();
         if (action === 'status') {
             const groups = selectors.map((_, i) => options(i));
+            const region = regionBlocked(box, video);
             return {
-                ready: !!box && !blocked, blocked, groups: groups.map(items => items.length),
+                ready: !!box && !blocked && !region, blocked, regionBlocked: region,
+                groups: groups.map(items => items.length),
                 episodeLabel: blocked ? '' : episodeLabel(groups),
                 hasFrame: hasFrame(video),
                 playing: !!video && !video.paused,

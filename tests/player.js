@@ -104,7 +104,18 @@ function checkPlayer() {
     if (tv('hasFrame') !== null) throw Error('release poster for inaccessible video');
     if (tv('playback') !== null) throw Error('no buffering state for inaccessible video');
     if (tv('volume', 5) !== null) throw Error('inaccessible volume');
+    if (tv('status').ready || tv('status').regionBlocked) throw Error('missing player is not a region block');
+    const box = {
+        innerText: 'К сожалению, это видео не доступно\n в вашем регионе\nПодробнее (п.8)',
+        matches: () => false, querySelector: () => null, querySelectorAll: () => [],
+        classList: {add() {}, remove() {}}
+    };
+    document.querySelector = sel => sel === '#player' ? box : null;
+    if (tv('status').ready || !tv('status').regionBlocked) throw Error('explain region block');
+    box.innerText = 'Загрузка';
+    if (!tv('status').ready || tv('status').regionBlocked) throw Error('player box without region message');
     document.querySelector = query;
+    if (tv('status').regionBlocked) throw Error('playable video is not region blocked');
     if (quality !== 3 || tv('status').groups[3] !== 3 ||
         tv('list',3).join('|') !== '720p|2160p|✓  1080p') throw Error('free 1080p default');
     if (!tv('pick',3,1) || quality !== 2) throw Error('manual quality index');
