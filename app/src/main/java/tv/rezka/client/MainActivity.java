@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
     private LinearLayout bar;
     private SharedPreferences prefs;
     private int generation;
-    private boolean checkingSite;
+    private FrameLayout content;
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
@@ -57,6 +57,10 @@ public class MainActivity extends Activity {
     }
 
     private TextView action(String name, Runnable run) {
+        return action(bar, name, run);
+    }
+
+    private TextView action(LinearLayout parent, String name, Runnable run) {
         TextView t = label(name, 15, Color.WHITE);
         t.setFocusable(true);
         t.setPadding(dp(13), 0, dp(13), 0);
@@ -65,7 +69,7 @@ public class MainActivity extends Activity {
         t.setOnClickListener(v -> run.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
         lp.leftMargin = dp(7);
-        bar.addView(t, lp);
+        parent.addView(t, lp);
         return t;
     }
 
@@ -99,8 +103,12 @@ public class MainActivity extends Activity {
         refresh = action("Обновить", () -> load(current));
         action("Адрес", () -> prompt(true));
         more = action("Далее →", () -> { pages.push(current); load(next); });
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(row, -1, dp(52));
         status = label("", 15, 0xffb3c1d6);
-        root.addView(status, -1, dp(45));
+        row.addView(status, new LinearLayout.LayoutParams(0, -1, 1));
+        action(row, "Диагностика", () -> Diagnostics.show(this, host));
         grid = new GridView(this);
         grid.setNumColumns(5);
         grid.setHorizontalSpacing(dp(14));
@@ -111,7 +119,9 @@ public class MainActivity extends Activity {
             if (item != null) startActivity(new Intent(this, PlayerActivity.class)
                     .putExtra("url", item.optString("href")).putExtra("host", host));
         });
-        root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+        content = new FrameLayout(this);
+        content.addView(grid);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         start("/");
     }
 
@@ -146,6 +156,8 @@ public class MainActivity extends Activity {
         if (browser == null) return;
         WebView old = browser;
         browser = null;
+        content.removeView(old);
+        grid.setVisibility(View.VISIBLE);
         old.stopLoading();
         old.destroy();
     }
@@ -155,18 +167,40 @@ public class MainActivity extends Activity {
         int token = ++generation;
         disposeBrowser();
         current = url;
-        checkingSite = false;
         refresh.requestFocus();
         more.setVisibility(View.GONE);
         grid.setAdapter(null);
         downloads.getQueue().clear();
         status.setText("Загрузка…   " + host);
+        Diagnostics.add("Каталог · " + host);
         browser = Site.browser(this);
+        browser.setVisibility(View.INVISIBLE);
+        content.addView(browser);
         browser.setWebViewClient(new Site.Client(host) {
             private int navigation;
+            private int httpError;
+            private String lastGate = "";
+
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                                      WebResourceResponse response) {
+                super.onReceivedHttpError(view, request, response);
+                if (request.isForMainFrame()) httpError = response.getStatusCode();
+            }
+
+            private void showPage(WebView view, String message) {
+                status.setText((httpError == 0 ? "" : "HTTP " + httpError + " · ") + message);
+                if (view.getVisibility() != View.VISIBLE) {
+                    grid.setVisibility(View.GONE);
+                    view.setVisibility(View.VISIBLE);
+                    view.requestFocus();
+                }
+            }
 
             @Override public void onPageStarted(WebView view, String link, Bitmap icon) {
+                super.onPageStarted(view, link, icon);
+                lastGate = "";
                 navigation++;
+                httpError = 0;
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -179,6 +213,7 @@ public class MainActivity extends Activity {
             }
 
             @Override public void onPageFinished(WebView view, String link) {
+                super.onPageFinished(view, link);
                 if (view != browser || !host.equals(Site.origin(link))) return;
                 readCatalog(view, ++navigation);
             }
@@ -190,17 +225,30 @@ public class MainActivity extends Activity {
                     try {
                         JSONObject result = new JSONObject(json);
                         String gate = result.optString("gate");
+                        if (!gate.isEmpty() && !gate.equals(lastGate)) {
+                            Diagnostics.add("Anubis · " + ("denied".equals(gate) ? "доступ запрещён" :
+                                    "error".equals(gate) ? "ошибка проверки" : "проверка браузера"));
+                        }
+                        lastGate = gate;
                         if ("denied".equals(gate)) {
-                            fail("Сайт отклонил доступ (Anubis). Проверьте " + host + " в браузере.");
+                            showPage(view, "Anubis · Доступ запрещён. Назад — закрыть.");
                             return;
                         }
-                        checkingSite = "checking".equals(gate);
-                        if (checkingSite) {
-                            status.setText("Сайт проверяет браузер (Anubis)…");
+                        if ("error".equals(gate)) {
+                            showPage(view, "Anubis · Ошибка проверки. Назад — закрыть.");
+                            return;
+                        }
+                        if ("checking".equals(gate)) {
+                            showPage(view, "Anubis · Проверка браузера… Назад — закрыть.");
                             status.postDelayed(() -> readCatalog(view, page), 1500);
                             return;
                         }
+                        if (httpError != 0 && result.optInt("count") == 0) {
+                            showPage(view, "Ошибка сайта. Назад — закрыть.");
+                            return;
+                        }
                         items = result.getJSONArray("items");
+                        Diagnostics.add("Карточек найдено: " + result.optInt("count") + " · показано: " + items.length());
                         next = result.optString("next");
                         if (items.length() == 0) {
                             fail(result.optInt("count") > 0 ? "Нет бесплатных результатов" :
@@ -210,16 +258,16 @@ public class MainActivity extends Activity {
                         if (host.equals(Site.origin(next)) && !next.equals(current))
                             more.setVisibility(View.VISIBLE);
                         status.setText("Страница " + (pages.size() + 1) + "     •     " + items.length() + " видео");
+                        disposeBrowser();
                         grid.setAdapter(new Cards());
                         grid.requestFocus();
                         grid.setSelection(0);
-                        disposeBrowser();
                     } catch (JSONException e) { fail("Не удалось прочитать каталог"); }
                 });
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
                 if (view == browser && req.isForMainFrame()) {
-                    String message = "Ошибка WebView (" + error.getErrorCode() + ") " + error.getDescription();
+                    String message = Diagnostics.error(error.getErrorCode(), error.getDescription());
                     status.post(() -> {
                         if (view == browser) fail(message);
                     });
@@ -228,14 +276,13 @@ public class MainActivity extends Activity {
         });
         browser.loadUrl(url);
         status.postDelayed(() -> {
-            if (token == generation && browser != null)
-                fail(checkingSite
-                        ? "Сайт не завершил проверку браузера (Anubis)."
-                        : "Нет ответа. Обновите страницу или измените адрес.");
+            if (token == generation && browser != null && browser.getVisibility() != View.VISIBLE)
+                fail("Нет ответа. Обновите страницу или измените адрес.");
         }, 45000);
     }
 
     private void fail(String message) {
+        Diagnostics.add(message);
         status.setText(message);
         disposeBrowser();
     }
@@ -296,7 +343,21 @@ public class MainActivity extends Activity {
         } finally { if (conn != null) conn.disconnect(); }
     }
 
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+                Diagnostics.show(this, host);
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     @Override public void onBackPressed() {
+        if (browser != null && browser.getVisibility() == View.VISIBLE) {
+            fail("Страница закрыта. Нажмите «Обновить» для повторной загрузки.");
+            refresh.requestFocus();
+            return;
+        }
         if (!pages.isEmpty()) load(pages.pop());
         else if (!current.equals(host + "/")) start("/");
         else super.onBackPressed();

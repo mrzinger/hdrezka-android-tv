@@ -47,7 +47,37 @@ final class Site {
         Client(String host) { this.host = host; }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            return request.isForMainFrame() && !host.equals(origin(request.getUrl().toString()));
+            if (!request.isForMainFrame()) return false;
+            String target = origin(request.getUrl().toString());
+            boolean blocked = !host.equals(target);
+            Diagnostics.add((request.isRedirect() ? "Редирект" : "Переход")
+                    + (blocked ? " заблокирован · " : " разрешён · ")
+                    + (target.isEmpty() ? "недопустимый адрес" : target));
+            return blocked;
+        }
+
+        @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+            Diagnostics.add("Загрузка · " + origin(url));
+        }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            Diagnostics.add("Загрузка завершена · " + origin(url));
+        }
+
+        @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                                  WebResourceResponse response) {
+            if (request.isForMainFrame()) Diagnostics.add("HTTP " + response.getStatusCode()
+                    + " · " + origin(request.getUrl().toString()));
+        }
+
+        @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (request.isForMainFrame()) Diagnostics.add(Diagnostics.error(error.getErrorCode(), error.getDescription()));
+        }
+
+        @Override public void onReceivedSslError(WebView view, SslErrorHandler handler,
+                                                  android.net.http.SslError error) {
+            Diagnostics.add("Ошибка сертификата TLS (" + error.getPrimaryError() + ") · " + origin(error.getUrl()));
+            handler.cancel();
         }
     }
 }

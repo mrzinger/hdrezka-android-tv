@@ -28,6 +28,7 @@ public class PlayerActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         setContentView(root);
+        Diagnostics.add("Плеер · " + host);
         web = Site.browser(this);
         root.addView(web, -1, -1);
         cursor = new View(this);
@@ -42,9 +43,11 @@ public class PlayerActivity extends Activity {
         String script = Site.script(this, "player");
         web.setWebViewClient(new Site.Client(host) {
             @Override public void onPageFinished(WebView view, String link) {
+                super.onPageFinished(view, link);
                 if (host.equals(Site.origin(link))) view.evaluateJavascript(script, null);
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
                 if (request.isForMainFrame())
                     Toast.makeText(PlayerActivity.this, "Не удалось открыть видео", Toast.LENGTH_LONG).show();
             }
@@ -102,6 +105,10 @@ public class PlayerActivity extends Activity {
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         int step = Math.round(density * (event.getRepeatCount() > 4 ? 25 : 8));
         switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_MENU:
+                if (down && event.getRepeatCount() == 0)
+                    Diagnostics.show(this, getIntent().getStringExtra("host"));
+                break;
             case KeyEvent.KEYCODE_DPAD_LEFT: if (down) move(-step, 0, false); break;
             case KeyEvent.KEYCODE_DPAD_RIGHT: if (down) move(step, 0, false); break;
             case KeyEvent.KEYCODE_DPAD_UP: if (down) move(0, -step, false); break;
