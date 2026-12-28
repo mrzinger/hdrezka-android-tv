@@ -19,6 +19,26 @@ The panel shows the app, Android and WebView versions and the last 60 events wit
 
 Choose **Проверить DNS** to ask Android to resolve the configured host. The result shows the number of addresses found. A successful lookup does not guarantee that WebView can reach the site. If you see **Anubis**, the app displays the site's own verification or denial page. Press Back to return to the catalog controls.
 
+## Local development on Apple Silicon
+
+Run these commands from the project root. Setup downloads Temurin 17, Gradle 8.9, the Android SDK and an Android TV 14 ARM64 image. Review the SDK license when prompted.
+
+```sh
+./dev setup
+./dev emulator
+```
+
+Leave the emulator running. Once Android TV has booted, open a second terminal in the project root.
+
+```sh
+./dev run     # Build, install and launch the debug APK
+./dev logs    # Follow the running app's logcat output until Ctrl+C
+```
+
+Use `./dev build` for the APK alone and `./dev test` for the JavaScript fixtures, debug unit tests and lint. The fixtures need Node.js. Use `./dev adb shell input keyevent KEYCODE_DPAD_RIGHT` to simulate a remote button. Close the emulator with `./dev stop`.
+
+The script sets environment variables only for its child processes. Tools, downloads, the virtual device, Android settings and Gradle's user cache live in `~/Dev/android-env`. Project build outputs and the project cache stay in the checkout. The script uses ADB server port 5041 and checks for `RezkaTV_API_34` on `emulator-5580` before deploying. It leaves physical devices alone.
+
 ## Build and install
 
 Use JDK 17, Gradle 8.9, Android SDK Platform 35 and Build Tools 34.0.0. Set `ANDROID_HOME` to the SDK path or set `sdk.dir` in local.properties. From the project root run

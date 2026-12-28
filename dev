@@ -1,0 +1,115 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+root="$HOME/Dev/android-env"
+avd=RezkaTV_API_34
+image='system-images;android-34;android-tv;arm64-v8a'
+export HOME="$root/home"
+export JAVA_HOME="$root/jdk-17/Contents/Home"
+export ANDROID_HOME="$root/android-sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$root/avd"
+export GRADLE_USER_HOME="$root/gradle-cache"
+export PATH="$JAVA_HOME/bin:$root/gradle-8.9/bin:$ANDROID_HOME/cmdline-tools/16.0/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+export JAVA_TOOL_OPTIONS="-Duser.home=$HOME"
+export ANDROID_ADB_SERVER_PORT=5041
+
+download() {
+    local file="$root/downloads/$1" algorithm=256
+    if [[ ${#2} == 40 ]]; then algorithm=1; fi
+    if ! echo "$2  $file" | shasum -a "$algorithm" -c - >/dev/null 2>&1; then
+        curl -fLsS --retry 3 "$3" -o "$file.part"
+        echo "$2  $file.part" | shasum -a "$algorithm" -c -
+        mv "$file.part" "$file"
+    fi
+}
+
+setup() {
+    if [[ $(uname -sm) != 'Darwin arm64' ]]; then
+        echo 'This setup requires Apple Silicon macOS.' >&2
+        exit 1
+    fi
+    mkdir -p "$root/downloads" "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$ANDROID_HOME/cmdline-tools"
+    if [[ ! -x "$JAVA_HOME/bin/java" ]]; then
+        download jdk.tar.gz 2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109 \
+            'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21.1_2.tar.gz'
+        mkdir -p "$root/jdk-17"
+        tar -xzf "$root/downloads/jdk.tar.gz" -C "$root/jdk-17" --strip-components=1
+    fi
+    if [[ ! -x "$root/gradle-8.9/bin/gradle" ]]; then
+        download gradle.zip d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab \
+            https://services.gradle.org/distributions/gradle-8.9-bin.zip
+        unzip -qo "$root/downloads/gradle.zip" -d "$root"
+    fi
+    if [[ ! -x "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" ]]; then
+        download tools.zip b2fb3e403104bf342be7abf0631c23e30559d222 \
+            https://dl.google.com/android/repository/commandlinetools-mac-12266719_latest.zip
+        unzip -qo "$root/downloads/tools.zip" -d "$root/downloads"
+        mv "$root/downloads/cmdline-tools" "$ANDROID_HOME/cmdline-tools/16.0"
+    fi
+    sdkmanager --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;34.0.0' platform-tools emulator "$image"
+    if [[ ! -f "$ANDROID_AVD_HOME/$avd.ini" ]]; then
+        echo no | avdmanager create avd -n "$avd" -k "$image" -d tv_1080p
+    fi
+}
+
+port=5580
+serial="emulator-$port"
+package=tv.rezka.client
+
+tv() {
+    adb -s "$serial" "$@"
+}
+
+check_tv() {
+    if [[ $(tv emu avd name | head -1 | tr -d '\r') != "$avd" ]]; then
+        echo "Expected $avd on $serial. Start it with ./dev emulator." >&2
+        exit 1
+    fi
+}
+
+build() {
+    gradle :app:assembleDebug
+}
+
+if [[ ${1:-} != setup && ( ! -x "$root/gradle-8.9/bin/gradle" ||
+        ! -x "$JAVA_HOME/bin/java" || ! -x "$ANDROID_HOME/platform-tools/adb" ||
+        ! -x "$ANDROID_HOME/emulator/emulator" || ! -f "$ANDROID_AVD_HOME/$avd.ini" ) ]]; then
+    echo 'Run ./dev setup first.' >&2
+    exit 1
+fi
+
+case "${1:-}" in
+    setup) setup ;;
+    build) build ;;
+    test)
+        PATH="$PATH:$root/bin" sh tests/run.sh
+        gradle :app:testDebugUnitTest :app:lintDebug
+        ;;
+    emulator)
+        adb start-server
+        exec emulator -avd "$avd" -port "$port" -no-metrics
+        ;;
+    run)
+        check_tv
+        build
+        check_tv
+        if [[ $(tv shell getprop sys.boot_completed | tr -d '\r') != 1 ]]; then
+            echo 'Wait for Android TV to finish booting and retry.' >&2
+            exit 1
+        fi
+        tv install -r app/build/outputs/apk/debug/app-debug.apk
+        tv shell am start -W -n "$package/.MainActivity"
+        ;;
+    logs)
+        check_tv
+        pid=$(tv shell pidof -s "$package" | tr -d '\r')
+        [[ -n $pid ]] || { echo 'Start the app with ./dev run first.' >&2; exit 1; }
+        tv logcat --pid="$pid"
+        ;;
+    adb) check_tv; shift; tv "$@" ;;
+    stop) check_tv; tv emu kill ;;
+    *) echo 'Usage: ./dev {setup|emulator|build|run|logs|test|adb ...|stop}' >&2; exit 2 ;;
+esac
