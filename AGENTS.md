@@ -18,6 +18,7 @@ Java sources live in `app/src/main/java/tv/rezka/client/`. The scripts in `app/s
 | --- | --- | --- |
 | Catalog, search, pagination | `MainActivity.java`, `catalog.js` | `load` opens the page, `readCatalog` reads the script result, and `Cards` fills the native grid. |
 | Title screen and remote | `PlayerActivity.java`, `player.js` | `dispatchKeyEvent` routes keys by mode. `control`, `choose` and `refreshPanel` call `window.rezkaTV`. |
+| Bookmarks | `Bookmarks.java` | Both activities load, toggle and save the same list. Entries are keyed by URL path so they follow the configured site. |
 | WebView and networking | `Site.java` | `origin` validates the site. `browser` sets WebView options. `Client` handles navigation and errors for both activities. |
 | In-app diagnostics | `Diagnostics.java` | Open **Диагностика** or press Menu. Keep the event history bounded and in memory. |
 | Updates | `AppUpdater.java`, `Release.java` | Follow the update check from `MainActivity` through metadata validation, APK verification and Android installer handoff. |
