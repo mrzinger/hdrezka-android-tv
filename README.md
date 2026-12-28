@@ -25,7 +25,7 @@ Captured on an Android TV 14 emulator. Titles and available playback options dep
 
 ## Using the remote
 
-- Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link.
+- Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link. Back returns to the previous page at the poster you left.
 - In **Поиск**, pause after typing at least two characters to see up to five title suggestions from the site. Each suggestion shows a thumbnail, original title, year and rating when available. Press Back to hide the keyboard, then Down and OK to open a suggestion. Choose **Все результаты** or use the keyboard’s search key for the full list. Back closes the search dialog.
 - Open a title with OK. Use Left and Right to select **Смотреть**, **Озвучка**, **Сезон**, **Серия**, **Качество** or **Страница**. The app only shows selection menus when it finds matching options on the site.
 - The player prefers free 1080p, then the highest available free resolution. Use **Качество** to change it for the current title. Your selection carries over to other episodes on the same page when available.
