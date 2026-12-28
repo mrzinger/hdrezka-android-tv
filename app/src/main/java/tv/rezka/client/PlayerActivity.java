@@ -377,7 +377,9 @@ public class PlayerActivity extends Activity {
                         play.requestFocus();
                     }
                 }
-                if (!ready) note.setText(state.optBoolean("blocked")
+                if (!ready) note.setText(state.optBoolean("regionBlocked")
+                        ? getString(R.string.region_blocked)
+                        : state.optBoolean("blocked")
                         ? "Нет доступного варианта без подписки."
                         : "Плеер не найден. Откройте «Страница» для проверки.");
                 JSONArray counts = state.getJSONArray("groups");
