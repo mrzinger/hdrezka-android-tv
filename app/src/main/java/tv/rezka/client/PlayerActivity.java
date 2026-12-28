@@ -12,6 +12,7 @@ import android.widget.*;
 
 public class PlayerActivity extends Activity {
     private static final String PLAYBACK_HINT = "OK — пауза    ← → — 10 секунд    ↑ ↓ — громкость    Назад — меню";
+    private static final String LOADING_HINT = "Загрузка плеера…";
     private WebView web;
     private LinearLayout loading;
     private TextView episodeLabel, panelEpisode;
@@ -172,7 +173,7 @@ public class PlayerActivity extends Activity {
         panel.addView(panelEpisode, -1, dp(30));
         panelTimeline = new Timeline();
         panel.addView(panelTimeline, -1, -2);
-        note = text("Загрузка плеера…", 15);
+        note = text(LOADING_HINT, 15);
         note.setTextColor(0xffccd7e9);
         panel.addView(note, -1, dp(38));
         LinearLayout row = new LinearLayout(this);
@@ -412,8 +413,10 @@ public class PlayerActivity extends Activity {
                 }
                 if (!ready) note.setText(state.optBoolean("regionBlocked")
                         ? getString(R.string.region_blocked)
-                        : state.optBoolean("blocked")
+                        : state.optBoolean("paidOnly")
                         ? "Нет доступного варианта без подписки."
+                        : state.optBoolean("blocked")
+                        ? LOADING_HINT
                         : "Плеер не найден. Откройте «Страница» для проверки.");
                 JSONArray counts = state.getJSONArray("groups");
                 for (int i = 0; i < choices.length; i++) {

@@ -1,4 +1,6 @@
 var window = {};
+var now = 1000;
+Date.now = () => now;
 var mode = false, picked = false, centered = false;
 var video = {
     volume: 1, muted: false, paused: true, src: 'movie', currentTime: 3, duration: 60,
@@ -51,6 +53,20 @@ var document = {
 };
 function checkPlayer() {
     const tv = window.rezkaTV;
+    // Loading the script already asked the site to switch, so replay a slow switch from the paid track.
+    const activate = choice.click;
+    picked = false;
+    choice.click = () => {};
+    for (let i = 0; i < 2; i++, now += 60000) {
+        const state = tv('status');
+        if (state.ready || !state.blocked || state.paidOnly) throw Error('switching to a free track is not paid only');
+    }
+    choice.click = activate;
+    picked = true;
+    const loaded = qualities;
+    qualities = ['1080p Premium'];
+    if (tv('status').ready || tv('status').paidOnly) throw Error('old paid qualities while loading');
+    qualities = loaded;
     if (!mode || !tv('status').ready || tv('list',0).length !== 1) throw Error('TV mode or paid filtering');
     if (!picked) throw Error('switch away from paid default');
     if (tv('status').episodeLabel) throw Error('film should not have an episode label');
@@ -131,11 +147,16 @@ function checkPlayer() {
     if (quality !== 1) throw Error('highest free fallback');
     qualities = ['1080p Premium'];
     if (tv('status').ready || tv('play') !== 'blocked' || tv('list',3).length) throw Error('paid quality only');
+    if (tv('status').paidOnly) throw Error('wait before reporting paid only');
+    now += 5000;
+    if (!tv('status').paidOnly) throw Error('report paid quality only');
     qualities = [];
-    if (!tv('status').ready || tv('status').groups[3]) throw Error('no quality menu');
+    if (!tv('status').ready || tv('status').paidOnly || tv('status').groups[3]) throw Error('no quality menu');
     picked = false;
     tracks = [locked];
     if (tv('status').ready || tv('play') !== 'blocked' || !video.paused) throw Error('paid only');
+    now += 5000;
+    if (!tv('status').paidOnly) throw Error('report paid translation only');
     tracks = [choice];
     tv('pick',0,0);
     if (!picked || !tv('play') || video.paused) throw Error('track or play');
