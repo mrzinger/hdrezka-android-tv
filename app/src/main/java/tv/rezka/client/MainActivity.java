@@ -5,14 +5,16 @@ import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.TextUtils;
-import android.util.LruCache;
+import android.text.TextWatcher;
+import android.text.SpannableString;
+import android.text.style.ForegroundColorSpan;
+import android.view.inputmethod.EditorInfo;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
 import org.json.*;
-import java.io.BufferedInputStream;
-import java.net.*;
 import java.util.ArrayDeque;
 import java.util.concurrent.*;
 
@@ -22,11 +24,9 @@ public class MainActivity extends Activity {
     private final ThreadPoolExecutor downloads = new ThreadPoolExecutor(
             4, 4, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(100),
             new ThreadPoolExecutor.DiscardOldestPolicy());
-    private final LruCache<String, Bitmap> images = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
-        @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
-    };
     private String host, current, next, parser;
     private WebView browser;
+    private SearchDialog search;
     private GridView grid;
     private TextView status, more, refresh;
     private JSONArray items = new JSONArray();
@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
             migration.putBoolean("hostMigrated", true).apply();
         }
         host = prefs.getString("host", "https://rezka.ag");
-        parser = "(() => {" + Site.script(this, "catalog") + "\nreturn catalog(document, location.origin)})()";
+        parser = Site.script(this, "catalog");
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(DARK);
@@ -100,9 +100,9 @@ public class MainActivity extends Activity {
         action("Главная", () -> start("/"));
         action("Фильмы", () -> start("/films/"));
         action("Сериалы", () -> start("/series/"));
-        action("Поиск", () -> prompt(false));
+        action("Поиск", () -> { search = new SearchDialog(); search.show(); });
         refresh = action("Обновить", () -> load(current));
-        action("Адрес", () -> prompt(true));
+        action("Адрес", this::promptAddress);
         more = action("Далее →", () -> { pages.push(current); load(next); });
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -117,11 +117,7 @@ public class MainActivity extends Activity {
         grid.setHorizontalSpacing(dp(14));
         grid.setVerticalSpacing(dp(14));
         grid.setSelector(android.R.color.transparent);
-        grid.setOnItemClickListener((parent, view, position, id) -> {
-            JSONObject item = items.optJSONObject(position);
-            if (item != null) startActivity(new Intent(this, PlayerActivity.class)
-                    .putExtra("title", item.optString("title")).putExtra("url", item.optString("href")).putExtra("host", host));
-        });
+        grid.setOnItemClickListener((parent, view, position, id) -> openTitle(items.optJSONObject(position)));
         content = new FrameLayout(this);
         content.addView(grid);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -134,26 +130,205 @@ public class MainActivity extends Activity {
         updater.resume();
     }
 
-    private void prompt(boolean address) {
+    private void openTitle(JSONObject item) {
+        if (item != null) startActivity(new Intent(this, PlayerActivity.class)
+                .putExtra("image", item.optString("image"))
+                .putExtra("title", item.optString("title")).putExtra("url", item.optString("href")).putExtra("host", host));
+    }
+
+    private String catalogScript() {
+        return "(() => {" + parser + "\nreturn catalog(document, location.origin)})()";
+    }
+
+    private void promptAddress() {
         EditText field = new EditText(this);
         field.setSingleLine(true);
-        if (address) field.setText(host);
-        new AlertDialog.Builder(this).setTitle(address ? "HTTPS-адрес сайта" : "Название фильма или сериала")
+        field.setText(host);
+        new AlertDialog.Builder(this).setTitle("HTTPS-адрес сайта")
                 .setView(field).setNegativeButton("Отмена", null)
                 .setPositiveButton("OK", (d, which) -> {
                     String value = field.getText().toString().trim();
                     if (value.isEmpty()) return;
-                    if (address) {
-                        String site = Site.origin(value.contains("://") ? value : "https://" + value);
-                        if (site.isEmpty()) {
-                            Toast.makeText(this, "Нужен корректный HTTPS-адрес", Toast.LENGTH_LONG).show();
-                            return;
-                        }
-                        host = site;
-                        prefs.edit().putString("host", host).apply();
-                        start("/");
-                    } else start("/search/?do=search&subaction=search&q=" + android.net.Uri.encode(value));
+                    String site = Site.origin(value.contains("://") ? value : "https://" + value);
+                    if (site.isEmpty()) {
+                        Toast.makeText(this, "Нужен корректный HTTPS-адрес", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    host = site;
+                    prefs.edit().putString("host", host).apply();
+                    start("/");
                 }).show();
+    }
+
+    private final class SearchDialog extends Dialog implements TextWatcher {
+        private final EditText field = new EditText(MainActivity.this);
+        private final LinearLayout matches = new LinearLayout(MainActivity.this);
+        private final Runnable lookup = this::suggest;
+        private final Runnable timeout = () -> message("Подсказки недоступны");
+        private WebView preview;
+
+        SearchDialog() {
+            super(MainActivity.this);
+            requestWindowFeature(Window.FEATURE_NO_TITLE);
+            ScrollView scroll = new ScrollView(getContext());
+            LinearLayout panel = new LinearLayout(getContext());
+            panel.setOrientation(LinearLayout.VERTICAL);
+            panel.setPadding(dp(16), dp(12), dp(16), dp(16));
+            panel.setBackgroundColor(DARK);
+            scroll.addView(panel);
+            field.setSingleLine(true);
+            field.setHint("Название фильма или сериала");
+            field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+            field.setOnEditorActionListener((v, action, event) -> {
+                submit();
+                return true;
+            });
+            panel.addView(field, -1, -2);
+            matches.setOrientation(LinearLayout.VERTICAL);
+            panel.addView(matches, -1, -2);
+            action(panel, "Все результаты", this::submit);
+            setContentView(scroll);
+            getWindow().setLayout(Math.min(dp(680), getResources().getDisplayMetrics().widthPixels), -2);
+            field.addTextChangedListener(this);
+            field.requestFocus();
+        }
+
+        private String query() { return field.getText().toString().trim(); }
+
+        private String path() {
+            return "/search/?do=search&subaction=search&q=" + android.net.Uri.encode(query());
+        }
+
+        private void submit() {
+            if (query().isEmpty()) return;
+            dismiss();
+            start(path());
+        }
+
+        @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+        @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+        @Override public void afterTextChanged(Editable s) {
+            cancelLookup();
+            matches.removeAllViews();
+            if (query().length() >= 2) field.postDelayed(lookup, 350);
+        }
+
+        private void cancelLookup() {
+            field.removeCallbacks(lookup);
+            field.removeCallbacks(timeout);
+            if (preview == null) return;
+            WebView old = preview;
+            preview = null;
+            old.stopLoading();
+            old.destroy();
+        }
+
+        private void message(String text) {
+            cancelLookup();
+            matches.removeAllViews();
+            matches.addView(label(text, 15, 0xffb3c1d6), -1, dp(40));
+        }
+
+        private void suggest() {
+            message("Поиск…");
+            preview = Site.browser(MainActivity.this);
+            preview.getSettings().setLoadsImagesAutomatically(false);
+            preview.setWebViewClient(new Site.Client(host) {
+                @Override public void onPageFinished(WebView view, String url) {
+                    if (view != preview || !host.equals(Site.origin(url))) return;
+                    readSuggestions(view, 0);
+                }
+
+                @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                                          WebResourceResponse response) {
+                    if (view == preview && request.isForMainFrame()) message("Подсказки недоступны");
+                }
+
+                @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                    if (view == preview && request.isForMainFrame()) message("Подсказки недоступны");
+                }
+            });
+            field.postDelayed(timeout, 10000);
+            preview.loadUrl(host + path());
+        }
+
+        private void readSuggestions(WebView view, int attempt) {
+            if (view != preview) return;
+            String script = "(() => {" + parser + "\nreturn suggestions(document, location.origin, " + attempt + ")})()";
+            view.evaluateJavascript(script, json -> {
+                if (view != preview) return;
+                try {
+                    JSONObject result = new JSONObject(json);
+                    if (result.optBoolean("pending")) {
+                        field.postDelayed(() -> readSuggestions(view, attempt + 1), 250);
+                    } else if (result.has("gate")) {
+                        message("Откройте все результаты для проверки");
+                    } else {
+                        showMatches(result.getJSONArray("items"));
+                    }
+                } catch (JSONException e) {
+                    message("Подсказки недоступны");
+                }
+            });
+        }
+
+        private void showMatches(JSONArray results) throws JSONException {
+            cancelLookup();
+            matches.removeAllViews();
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject item = results.getJSONObject(i);
+                if (!host.equals(Site.origin(item.optString("href")))) continue;
+                LinearLayout row = new LinearLayout(getContext());
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(6), 0, dp(10), 0);
+                row.setFocusable(true);
+                surface(row, false);
+                row.setOnFocusChangeListener((v, focus) -> surface(v, focus));
+                row.setOnClickListener(v -> {
+                    dismiss();
+                    openTitle(item);
+                });
+                ImageView poster = new ImageView(getContext());
+                poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                poster.setBackgroundColor(DARK);
+                row.addView(poster, dp(20), dp(28));
+                Posters.load(item.optString("image"), poster, downloads);
+
+                String title = item.getString("title");
+                String subtitle = item.optString("subtitle");
+                if (subtitle.isEmpty()) subtitle = item.optString("info");
+                SpannableString text = new SpannableString(title + "  " + subtitle);
+                text.setSpan(new ForegroundColorSpan(MINT), 0, title.length(), 0);
+                TextView name = label("", 15, 0xffcbd4e4);
+                name.setText(text);
+                name.setPadding(dp(10), 0, dp(8), 0);
+                row.addView(name, new LinearLayout.LayoutParams(0, -1, 1));
+                String rating = item.optString("rating");
+                if (!rating.isEmpty()) {
+                    TextView badge = label(rating, 13, Color.WHITE);
+                    badge.setTypeface(Typeface.DEFAULT_BOLD);
+                    badge.setPadding(dp(5), 0, dp(5), 0);
+                    badge.setBackgroundColor(item.optDouble("rating") >= 7 ? 0xff087835 : 0xff505969);
+                    row.addView(badge, -2, dp(21));
+                }
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(33));
+                params.bottomMargin = dp(2);
+                matches.addView(row, params);
+            }
+            if (matches.getChildCount() == 0) message("Нет подсказок");
+        }
+
+        @Override protected void onStop() {
+            cancelLookup();
+            if (search == this) search = null;
+            super.onStop();
+        }
+    }
+
+    @Override protected void onPause() {
+        if (search != null) search.dismiss();
+        super.onPause();
     }
 
     private void start(String path) {
@@ -229,7 +404,7 @@ public class MainActivity extends Activity {
 
             private void readCatalog(WebView view, int page) {
                 if (view != browser || page != navigation) return;
-                view.evaluateJavascript(parser, json -> {
+                view.evaluateJavascript(catalogScript(), json -> {
                     if (view != browser || page != navigation) return;
                     try {
                         JSONObject result = new JSONObject(json);
@@ -318,38 +493,9 @@ public class MainActivity extends Activity {
             card.addView(label(item.optString("title"), 15, Color.WHITE), -1, dp(28));
             card.addView(label(item.optString("info"), 12, 0xffb3c1d6), -1, dp(18));
             String url = item.optString("image");
-            Bitmap cached = images.get(url);
-            if (cached != null) poster.setImageBitmap(cached);
-            else if (!Site.origin(url).isEmpty()) downloads.execute(() -> fetch(url, poster));
+            Posters.load(url, poster, downloads);
             return card;
         }
-    }
-
-    private void fetch(String url, ImageView poster) {
-        HttpURLConnection conn = null;
-        try {
-            conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(8000);
-            try (BufferedInputStream stream = new BufferedInputStream(conn.getInputStream())) {
-                BitmapFactory.Options options = new BitmapFactory.Options();
-                options.inJustDecodeBounds = true;
-                stream.mark(512 * 1024);
-                BitmapFactory.decodeStream(stream, null, options);
-                if (options.outWidth <= 0 || options.outHeight <= 0) return;
-                stream.reset();
-                options.inJustDecodeBounds = false;
-                options.inSampleSize = 1;
-                while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 960)
-                    options.inSampleSize *= 2;
-                Bitmap bitmap = BitmapFactory.decodeStream(stream, null, options);
-                if (bitmap == null) return;
-                images.put(url, bitmap);
-                runOnUiThread(() -> poster.setImageBitmap(bitmap));
-            }
-        } catch (java.io.IOException ignored) {
-            // Keep the title usable when a cover is missing.
-        } finally { if (conn != null) conn.disconnect(); }
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {

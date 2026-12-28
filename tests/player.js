@@ -1,7 +1,7 @@
 var window = {};
 var mode = false, picked = false, centered = false;
 var video = {
-    paused: true, src: 'movie', currentTime: 3, duration: 60,
+    volume: 1, muted: false, paused: true, src: 'movie', currentTime: 3, duration: 60,
     play: function () { this.paused = false; return Promise.resolve(); },
     pause: function () { this.paused = true; },
     matches: function (s) { return s === 'video'; },
@@ -10,10 +10,30 @@ var video = {
     scrollIntoView: function () { centered = true; }
 };
 var choice = {
-    textContent: 'Track A', matches: function () { return false; },
+    textContent: 'Track A', matches: function (selector) { return this.paid && selector.includes('b-prem_translator'); },
+    closest: function (selector) { return this.matches(selector) ? this : null; },
     querySelector: function () { return null; },
-    classList: {contains: function () {return true;}},
+    classList: {add() {}, remove() {}, contains: name => name === "active" && picked},
     click: function () {picked = true;}
+};
+var locked = Object.assign({}, choice, {
+    textContent: 'Track B', paid: true,
+    classList: {add() {}, remove() {}, contains: name => name === 'active' && !picked},
+    click: () => { throw Error('clicked paid translation'); }
+});
+var seasons = [], episodes = [];
+var tracks = [locked, choice, Object.assign({}, choice, {textContent:'Premium'})];
+var qualities = ['720p', '<span class="pjs-prem-quality">1080p Ultra</span>', '2160p', '1080p'];
+var quality = 0, changes = 0;
+window.CDNPlayer = {
+    api(command, index) {
+        if (command === 'qualities') return qualities;
+        if (command !== 'quality') return;
+        if (index === undefined) return qualities[quality];
+        if (qualities[index].includes('prem')) throw Error('paid quality');
+        quality = index;
+        changes++;
+    }
 };
 var document = {
     addEventListener: function () {},
@@ -22,19 +42,121 @@ var document = {
     head: { appendChild: function () {} },
     querySelector: function (sel) { return sel === 'video' ? video : null; },
     querySelectorAll: function (sel) {
-        return sel.includes('translator') ? [choice, Object.assign({}, choice, {textContent:'Premium'})] : [];
+        if (sel.includes('#simple-seasons-tabs')) return seasons;
+        if (sel.includes('#simple-episodes-tabs')) return episodes;
+        if (sel === '.b-translator__item') return tracks;
+        if (sel.includes('translator')) return [choice].concat(tracks);
+        return [];
     }
 };
 function checkPlayer() {
     const tv = window.rezkaTV;
     if (!mode || !tv('status').ready || tv('list',0).length !== 1) throw Error('TV mode or paid filtering');
+    if (!picked) throw Error('switch away from paid default');
+    if (tv('status').episodeLabel) throw Error('film should not have an episode label');
+    seasons = [Object.assign({}, choice, {textContent:'2 сезон'})];
+    if (tv('status').episodeLabel) throw Error('do not guess an episode');
+    episodes = [Object.assign({}, choice, {textContent:'7 серия'})];
+    if (tv('status').episodeLabel !== 'Сезон 2 · Серия 7') throw Error('selected season and episode');
+    episodes[0].textContent = '8';
+    if (tv('status').episodeLabel !== 'Сезон 2 · Серия 8') throw Error('changed episode');
+    video.readyState = 4;
+    video.currentTime = 0;
+    if (tv('status').hasFrame !== false) throw Error('keep film poster before playback');
+    video.paused = false;
+    video.readyState = 1;
+    if (tv('hasFrame') !== false) throw Error('keep film poster while buffering');
+    if (tv('playback').buffering !== true) throw Error('buffering before first frame');
+    video.readyState = 3;
+    video.videoWidth = 1280;
+    if (tv('hasFrame') !== false) throw Error('keep film poster until playback advances');
+    video.currentTime = 0.1;
+    if (!tv('hasFrame') || !tv('status').hasFrame) throw Error('reveal video on playback');
+    if (tv('playback').buffering !== false) throw Error('clear buffering on playback');
+    video.readyState = 2;
+    if (!tv('playback').buffering) throw Error('buffering mid-playback');
+    for (const field of ['paused', 'ended', 'error']) {
+        video[field] = true;
+        if (tv('playback').buffering) throw Error('unexpected buffering when ' + field);
+        video[field] = false;
+    }
+    video.readyState = 3;
+    if (tv('playback').buffering) throw Error('clear buffering after recovery');
+    if (tv('status').episodeLabel !== 'Сезон 2 · Серия 8') throw Error('episode during playback');
+    seasons = episodes = [];
+    if (tv('status').episodeLabel) throw Error('clear episode when selection disappears');
+    video.paused = true;
+    video.currentTime = 3;
+    const ranges = [[0, 7.5], [12, 24]];
+    video.buffered = {length: 2, start: i => ranges[i][0], end: i => ranges[i][1]};
+    if (tv('status').bufferedUntil !== 7.5 || tv('playback').bufferedUntil !== 7.5)
+        throw Error('show only continuous buffer on both timelines');
+    ranges[0][1] = 9;
+    if (tv('playback').bufferedUntil !== 9) throw Error('buffer grows while paused');
+    video.currentTime = 10;
+    if (tv('playback').bufferedUntil !== 0) throw Error('no buffer across a gap');
+    if (tv('seek', 10).bufferedUntil !== 24) throw Error('buffer after seek');
+    video.currentTime = 3;
+    video.buffered = {length: 0};
+    if (tv('status').bufferedUntil !== 0) throw Error('empty buffer');
+    const query = document.querySelector;
+    document.querySelector = () => null;
+    if (tv('hasFrame') !== null) throw Error('release poster for inaccessible video');
+    if (tv('playback') !== null) throw Error('no buffering state for inaccessible video');
+    if (tv('volume', 5) !== null) throw Error('inaccessible volume');
+    document.querySelector = query;
+    if (quality !== 3 || tv('status').groups[3] !== 3 ||
+        tv('list',3).join('|') !== '720p|2160p|✓  1080p') throw Error('free 1080p default');
+    if (!tv('pick',3,1) || quality !== 2) throw Error('manual quality index');
+    tv('status');
+    if (quality !== 2 || changes !== 2) throw Error('preserve manual choice');
+    qualities = ['480p','720p','360p','1080p Premium'];
+    quality = 0;
+    tv('status');
+    if (quality !== 1) throw Error('highest free fallback');
+    qualities = ['1080p Premium'];
+    if (tv('status').ready || tv('play') !== 'blocked' || tv('list',3).length) throw Error('paid quality only');
+    qualities = [];
+    if (!tv('status').ready || tv('status').groups[3]) throw Error('no quality menu');
+    picked = false;
+    tracks = [locked];
+    if (tv('status').ready || tv('play') !== 'blocked' || !video.paused) throw Error('paid only');
+    tracks = [choice];
     tv('pick',0,0);
     if (!picked || !tv('play') || video.paused) throw Error('track or play');
-    tv('toggle');
-    tv('seek',-10);
-    if (!video.paused || video.currentTime !== 0) throw Error('pause or rewind');
-    tv('seek',90);
-    if (video.currentTime !== 60) throw Error('forward');
+    const paused = tv('toggle');
+    if (!paused.paused || paused.position !== 3 || paused.duration !== 60) throw Error('pause timeline');
+    const menu = tv('status');
+    if (!menu.ready || menu.playing || menu.groups[0] !== 1 || menu.position !== paused.position ||
+        menu.duration !== paused.duration || !video.paused) throw Error('paused menu');
+    if (tv('play').paused !== false) throw Error('resume from menu');
+    if (!tv('toggle').paused || tv('toggle').paused !== false) throw Error('resume after toggle');
+    if (!tv('pause').paused || !tv('playback').paused) throw Error('media pause');
+    if (tv('volume', -5) !== 95 || video.volume !== 0.95 || !video.paused || video.currentTime !== 3)
+        throw Error('volume while paused');
+    if (tv('volume', 10) !== 100 || tv('volume', -105) !== 0 || video.volume !== 0)
+        throw Error('volume bounds');
+    video.muted = true;
+    video.volume = 1;
+    if (tv('volume', -5) !== 0 || tv('volume', 5) !== 5 || video.muted || video.volume !== 0.05)
+        throw Error('raise muted volume from silence');
+    function checkSeek(offset, expected) {
+        const result = tv('seek', offset);
+        if (!result.paused || !video.paused || video.currentTime !== expected ||
+            result.position !== expected || result.duration !== 60) throw Error('seek feedback');
+    }
+    checkSeek(-10, 0);
+    checkSeek(10, 10);
+    checkSeek(10, 20);
+    checkSeek(-10, 10);
+    video.currentTime = 55;
+    checkSeek(10, 60);
+    if (tv('play').paused !== false || tv('seek', -10).paused !== false) throw Error('playing seek');
+    if (tv('volume', 5) !== 10 || video.paused) throw Error('volume during playback');
+    video.duration = Infinity;
+    const live = tv('pause');
+    if (!live.paused || live.duration !== 0) throw Error('pause without duration');
+    if (tv('seek', -10) !== false) throw Error('unknown duration');
     tv('page');
     if (mode || !centered) throw Error('pointer fallback');
 }

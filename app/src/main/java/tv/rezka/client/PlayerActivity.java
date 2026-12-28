@@ -11,7 +11,13 @@ import android.webkit.*;
 import android.widget.*;
 
 public class PlayerActivity extends Activity {
+    private static final String PLAYBACK_HINT = "OK — пауза    ← → — 10 секунд    ↑ ↓ — громкость    Назад — меню";
     private WebView web;
+    private LinearLayout loading;
+    private TextView episodeLabel, panelEpisode;
+    private ImageView poster;
+    private long posterDeadline;
+    private final Runnable checkFrame = this::checkFrame;
     private FrameLayout root;
     private View cursor, fullscreen;
     private WebChromeClient.CustomViewCallback close;
@@ -35,6 +41,19 @@ public class PlayerActivity extends Activity {
         // WebView applies the playback policy to the document at navigation time.
         web.getSettings().setMediaPlaybackRequiresUserGesture(false);
         root.addView(web, -1, -1);
+        loading = new LinearLayout(this);
+        loading.setOrientation(LinearLayout.VERTICAL);
+        loading.setBackgroundColor(0xff101622);
+        root.addView(loading, -1, -1);
+        episodeLabel = text("", 22);
+        episodeLabel.setGravity(Gravity.CENTER);
+        episodeLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        episodeLabel.setVisibility(View.GONE);
+        loading.addView(episodeLabel, -1, dp(60));
+        poster = new ImageView(this);
+        poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        loading.addView(poster, -1, -1);
+        Posters.load(getIntent().getStringExtra("image"), poster, task -> new Thread(task).start());
         cursor = new View(this);
         GradientDrawable dot = new GradientDrawable();
         dot.setShape(GradientDrawable.OVAL);
@@ -46,8 +65,15 @@ public class PlayerActivity extends Activity {
         cursor.setVisibility(View.INVISIBLE);
         web.setFocusable(false);
         buildPanel();
+        buildPlaybackOverlay();
         String script = Site.script(this, "player");
         web.setWebViewClient(new Site.Client(host) {
+            @Override public void onPageStarted(WebView view, String link, android.graphics.Bitmap icon) {
+                pausedMenu = false;
+                clearPlaybackOverlay();
+                if (posterDeadline != 0) hidePoster();
+                super.onPageStarted(view, link, icon);
+            }
             @Override public void onPageFinished(WebView view, String link) {
                 super.onPageFinished(view, link);
                 if (host.equals(Site.origin(link))) view.evaluateJavascript(script, ignored -> {
@@ -67,6 +93,10 @@ public class PlayerActivity extends Activity {
                 fullscreen = view;
                 close = callback;
                 root.addView(view, -1, -1);
+                buffering.bringToFront();
+                playbackTimeline.bringToFront();
+                seekLabel.bringToFront();
+                volumeLabel.bringToFront();
                 cursor.bringToFront();
                 if (pointer) move(0, 0, true);
             }
@@ -76,12 +106,15 @@ public class PlayerActivity extends Activity {
 
     }
 
-    private final String[] groups = {"Озвучка", "Сезон", "Серия"};
-    private final TextView[] choices = new TextView[3];
+    private final String[] groups = {"Озвучка", "Сезон", "Серия", "Качество"};
+    private final TextView[] choices = new TextView[groups.length];
     private LinearLayout panel;
-    private TextView play, note, original, position;
-    private ProgressBar progress;
-    private boolean pointer, ready, resumed;
+    private TextView play, note, original, seekLabel, volumeLabel;
+    private Timeline panelTimeline, playbackTimeline;
+    private LinearLayout buffering;
+    private final Runnable checkBuffering = this::checkBuffering;
+    private int overlayGeneration, volumeGeneration;
+    private boolean pointer, ready, resumed, pausedMenu;
     private final Runnable poll = this::refreshPanel;
 
     private int dp(int size) { return Math.round(density * size); }
@@ -122,17 +155,17 @@ public class PlayerActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.BOTTOM);
         panel.setPadding(dp(36), 0, dp(36), dp(28));
-        panel.setBackgroundColor(0xff101622);
+        panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x22000000, 0x66000000, 0xff090e19}));
         TextView title = text(getIntent().getStringExtra("title"), 27);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         panel.addView(title, -1, dp(42));
-        position = text("", 15);
-        position.setVisibility(View.GONE);
-        panel.addView(position, -1, dp(24));
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff57e4bd));
-        progress.setVisibility(View.GONE);
-        panel.addView(progress, -1, dp(12));
+        panelEpisode = text("", 18);
+        panelEpisode.setTextColor(0xffccd7e9);
+        panelEpisode.setVisibility(View.GONE);
+        panel.addView(panelEpisode, -1, dp(30));
+        panelTimeline = new Timeline();
+        panel.addView(panelTimeline, -1, -2);
         note = text("Загрузка плеера…", 15);
         note.setTextColor(0xffccd7e9);
         panel.addView(note, -1, dp(38));
@@ -145,6 +178,7 @@ public class PlayerActivity extends Activity {
             choices[i].setVisibility(View.GONE);
         }
         original = button(row, "Страница", () -> {
+            hidePoster();
             pointer = true;
             panel.setVisibility(View.GONE);
             web.evaluateJavascript("window.rezkaTV && window.rezkaTV('page')", null);
@@ -155,11 +189,154 @@ public class PlayerActivity extends Activity {
         play.requestFocus();
     }
 
-    private void showPanel() {
+    private class Timeline extends LinearLayout {
+        private final TextView position = text("", 15);
+        private final ProgressBar progress = new ProgressBar(PlayerActivity.this, null,
+                android.R.attr.progressBarStyleHorizontal);
+
+        Timeline() {
+            super(PlayerActivity.this);
+            setOrientation(VERTICAL);
+            progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff57e4bd));
+            progress.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0xffb6c4dc));
+            addView(position, -1, dp(24));
+            addView(progress, -1, dp(12));
+            setVisibility(GONE);
+        }
+
+        void update(JSONObject state, boolean paused) {
+            int elapsed = state.optInt("position");
+            int duration = state.optInt("duration");
+            setVisibility(paused || duration > 0 ? VISIBLE : GONE);
+            progress.setVisibility(duration > 0 ? VISIBLE : GONE);
+            String times = timestamp(elapsed);
+            if (duration > 0) times += "   /   " + timestamp(duration);
+            position.setText(paused ? "Пауза     " + times : times);
+            if (duration <= 0) return;
+            progress.setMax(duration);
+            progress.setSecondaryProgress(state.optInt("bufferedUntil"));
+            progress.setProgress(elapsed);
+        }
+    }
+
+    private void buildPlaybackOverlay() {
+        buffering = new LinearLayout(this);
+        buffering.setGravity(Gravity.CENTER);
+        buffering.setPadding(dp(16), dp(12), dp(16), dp(12));
+        GradientDrawable backdrop = new GradientDrawable();
+        backdrop.setColor(0xcc090e19);
+        backdrop.setCornerRadius(dp(8));
+        buffering.setBackground(backdrop);
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xff57e4bd));
+        buffering.addView(spinner, dp(28), dp(28));
+        TextView label = text("Буферизация…", 18);
+        label.setPadding(dp(12), 0, 0, 0);
+        buffering.addView(label);
+        buffering.setVisibility(View.GONE);
+        root.addView(buffering, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
+        playbackTimeline = new Timeline();
+        playbackTimeline.setPadding(dp(36), dp(40), dp(36), dp(28));
+        playbackTimeline.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x00000000, 0xcc090e19}));
+        root.addView(playbackTimeline, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        seekLabel = text("", 21);
+        seekLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        seekLabel.setGravity(Gravity.CENTER);
+        GradientDrawable badge = new GradientDrawable();
+        badge.setShape(GradientDrawable.OVAL);
+        badge.setColor(0xaa090e19);
+        seekLabel.setBackground(badge);
+        seekLabel.setVisibility(View.GONE);
+        root.addView(seekLabel, new FrameLayout.LayoutParams(dp(124), dp(124), Gravity.CENTER));
+
+        volumeLabel = text("", 18);
+        volumeLabel.setGravity(Gravity.CENTER);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xcc090e19);
+        background.setCornerRadius(dp(8));
+        volumeLabel.setBackground(background);
+        volumeLabel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-2, dp(48), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        params.topMargin = dp(28);
+        volumeLabel.setPadding(dp(20), 0, dp(20), 0);
+        root.addView(volumeLabel, params);
+    }
+
+    private void adjustVolume(int delta) {
+        int generation = ++volumeGeneration;
+        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('volume'," + delta + ")", result -> {
+            if (isDestroyed() || !resumed || generation != volumeGeneration) return;
+            try {
+                volumeLabel.setText(getString(R.string.volume_level, Integer.parseInt(result)));
+            } catch (NumberFormatException ignored) {
+                volumeLabel.setText("Громкость недоступна · Откройте «Страница»");
+            }
+            flash(volumeLabel, 1000);
+        });
+    }
+
+    private void flash(View view, int holdMillis) {
+        view.animate().cancel();
+        view.setVisibility(View.VISIBLE);
+        view.setAlpha(1f);
+        view.animate().alpha(0f).setStartDelay(holdMillis).setDuration(380)
+                .withEndAction(() -> view.setVisibility(View.GONE)).start();
+    }
+
+    private void updatePlaybackOverlay(int seconds, JSONObject state) throws JSONException {
+        if (state.getBoolean("paused")) {
+            showPanel(true);
+            return;
+        }
+        clearPlaybackOverlay();
+        buffering.postDelayed(checkBuffering, 500);
+        if (seconds == 0) return;
+        playbackTimeline.update(state, false);
+        seekLabel.setText(getString(R.string.seek_offset, seconds > 0 ? "+" : "−", Math.abs(seconds)));
+        seekLabel.setTranslationX(root.getWidth() * (seconds > 0 ? 0.28f : -0.28f));
+        flash(seekLabel, 300);
+        flash(playbackTimeline, 1200);
+    }
+
+    private void clearPlaybackOverlay() {
+        overlayGeneration++;
+        volumeGeneration++;
+        buffering.removeCallbacks(checkBuffering);
+        buffering.setVisibility(View.GONE);
+        for (View view : new View[]{playbackTimeline, seekLabel, volumeLabel}) {
+            view.animate().cancel();
+            view.setVisibility(View.GONE);
+        }
+    }
+
+    private void checkBuffering() {
+        int generation = overlayGeneration;
+        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('playback')", result -> {
+            if (isDestroyed() || !resumed || generation != overlayGeneration) return;
+            boolean waiting = false;
+            try {
+                JSONObject state = new JSONObject(result);
+                waiting = state.optBoolean("buffering");
+                if (playbackTimeline.getVisibility() == View.VISIBLE)
+                    playbackTimeline.update(state, state.optBoolean("paused"));
+            } catch (JSONException ignored) { /* Embedded player or no video. */ }
+            buffering.setVisibility(waiting ? View.VISIBLE : View.GONE);
+            buffering.postDelayed(checkBuffering, waiting ? 250 : 500);
+        });
+    }
+
+    private void showPanel(boolean paused) {
+        pausedMenu = paused;
+        clearPlaybackOverlay();
         pointer = false;
         cursor.setVisibility(View.INVISIBLE);
         panel.setVisibility(View.VISIBLE);
         panel.bringToFront();
+        volumeLabel.bringToFront();
+        note.setText(paused ? "OK — выбрать    ← → — меню    ↑ ↓ — громкость" : PLAYBACK_HINT);
         play.requestFocus();
         refreshPanel();
     }
@@ -176,27 +353,33 @@ public class PlayerActivity extends Activity {
             try {
                 JSONObject state = new JSONObject(result);
                 boolean found = state.getBoolean("ready");
+                String label = state.optString("episodeLabel");
+                panelEpisode.setText(label);
+                panelEpisode.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+                if (state.optBoolean("hasFrame")) hidePoster();
+                else if (loading.getVisibility() == View.VISIBLE) {
+                    episodeLabel.setText(label);
+                    episodeLabel.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+                }
                 int duration = state.optInt("duration");
                 int elapsed = state.optInt("position");
-                progress.setVisibility(duration > 0 ? View.VISIBLE : View.GONE);
-                position.setVisibility(progress.getVisibility());
-                if (duration > 0) {
-                    progress.setMax(duration);
-                    progress.setProgress(elapsed);
-                    position.setText(timestamp(elapsed) + "   /   " + timestamp(duration));
+                if (pausedMenu && (!found || state.optBoolean("playing"))) {
+                    pausedMenu = false;
+                    note.setText(PLAYBACK_HINT);
                 }
+                panelTimeline.update(state, pausedMenu);
                 play.setText(state.optBoolean("playing") ? "К видео" :
-                        elapsed > 0 && elapsed < duration ? "▶ Продолжить" : "▶ Смотреть");
+                        pausedMenu || (elapsed > 0 && elapsed < duration) ? "▶ Продолжить" : "▶ Смотреть");
                 if (found != ready) {
                     ready = found;
                     if (ready) {
-                        panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                                new int[]{0x22000000, 0x66000000, 0xff090e19}));
-                        note.setText("OK — пауза    ← → — 10 секунд    ↓ — меню");
+                        note.setText(PLAYBACK_HINT);
                         play.requestFocus();
-                    } else panel.setBackgroundColor(0xff101622);
+                    }
                 }
-                if (!ready) note.setText("Плеер не найден. Откройте «Страница» для проверки.");
+                if (!ready) note.setText(state.optBoolean("blocked")
+                        ? "Нет доступного варианта без подписки."
+                        : "Плеер не найден. Откройте «Страница» для проверки.");
                 JSONArray counts = state.getJSONArray("groups");
                 for (int i = 0; i < choices.length; i++) {
                     if (counts.optInt(i) == 0 && choices[i].hasFocus()) play.requestFocus();
@@ -225,8 +408,20 @@ public class PlayerActivity extends Activity {
                 AlertDialog picker = new AlertDialog.Builder(this).setTitle(groups[group])
                         .setSingleChoiceItems(names, selected, (dialog, index) -> {
                             dialog.dismiss();
-                            web.evaluateJavascript("window.rezkaTV('pick'," + group + "," + index + ")", null);
-                            note.setText(groups[group] + " · " + names[index]);
+                            web.evaluateJavascript("window.rezkaTV('pick'," + group + "," + index + ")", picked -> {
+                                if (isDestroyed() || !resumed || pointer) return;
+                                if ("true".equals(picked) && (group == 1 || group == 2)) {
+                                    pausedMenu = false;
+                                    poster.removeCallbacks(checkFrame);
+                                    posterDeadline = 0;
+                                    loading.setVisibility(View.VISIBLE);
+                                    note.setText(PLAYBACK_HINT);
+                                    refreshPanel();
+                                    return;
+                                }
+                                note.setText("true".equals(picked) ? groups[group] + " · " + names[index]
+                                        : "Вариант недоступен. Выберите другой.");
+                            });
                             play.requestFocus();
                             panel.postDelayed(poll, 500);
                         }).create();
@@ -248,11 +443,48 @@ public class PlayerActivity extends Activity {
         });
     }
 
+    private void hidePoster() {
+        poster.removeCallbacks(checkFrame);
+        loading.setVisibility(View.GONE);
+    }
+
+    private void checkFrame() {
+        if (!resumed || loading.getVisibility() != View.VISIBLE) return;
+        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('hasFrame')", result -> {
+            if (!resumed || isDestroyed() || loading.getVisibility() != View.VISIBLE) return;
+            // An embedded player may expose no video element. Leave its controls accessible.
+            if (!"false".equals(result) || SystemClock.uptimeMillis() >= posterDeadline) hidePoster();
+            else poster.postDelayed(checkFrame, 100);
+        });
+    }
+
     private void control(String command, int seconds) {
         if (!ready) { original.requestFocus(); return; }
         panel.setVisibility(View.GONE);
-        web.evaluateJavascript("window.rezkaTV('" + command + "'," + seconds + ")", result -> {
-            if (isDestroyed() || pointer || "true".equals(result)) return;
+        if (loading.getVisibility() == View.VISIBLE && posterDeadline == 0) {
+            boolean hasArtwork = poster.getDrawable() != null || episodeLabel.getVisibility() == View.VISIBLE;
+            if (hasArtwork && ("play".equals(command) || "toggle".equals(command))) {
+                posterDeadline = SystemClock.uptimeMillis() + 30000;
+                poster.postDelayed(checkFrame, 100);
+            } else hidePoster();
+        }
+        int generation = ++overlayGeneration;
+        buffering.removeCallbacks(checkBuffering);
+        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('" + command + "'," + seconds + ")", result -> {
+            if (isDestroyed() || !resumed || pointer || generation != overlayGeneration) return;
+            if (result != null && result.startsWith("{")) {
+                try {
+                    updatePlaybackOverlay(seconds, new JSONObject(result));
+                    return;
+                } catch (JSONException ignored) { /* Fall back to site controls. */ }
+            }
+            if ("playback".equals(command)) return;
+            if (!"seek".equals(command)) clearPlaybackOverlay();
+            else buffering.postDelayed(checkBuffering, 500);
+            if ("\"blocked\"".equals(result)) {
+                showPanel(false);
+                return;
+            }
             if ("play".equals(command) || "toggle".equals(command)) {
                 move(0, 0, true);
                 click();
@@ -302,9 +534,13 @@ public class PlayerActivity extends Activity {
         int key = event.getKeyCode();
         if (!pointer && key != KeyEvent.KEYCODE_MENU) {
             boolean watching = panel.getVisibility() != View.VISIBLE;
+            if ((watching || pausedMenu) && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                if (down) adjustVolume(key == KeyEvent.KEYCODE_DPAD_UP ? 5 : -5);
+                return true;
+            }
             if (!watching && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
                 if (down) {
-                    View[] buttons = {play, choices[0], choices[1], choices[2], original};
+                    View[] buttons = {play, choices[0], choices[1], choices[2], choices[3], original};
                     int index = 0;
                     for (int i = 0; i < buttons.length; i++) {
                         if (buttons[i].hasFocus()) index = i;
@@ -332,10 +568,6 @@ public class PlayerActivity extends Activity {
                         case KeyEvent.KEYCODE_ENTER: command = "toggle"; break;
                         case KeyEvent.KEYCODE_DPAD_LEFT: command = "seek"; seconds = -10; break;
                         case KeyEvent.KEYCODE_DPAD_RIGHT: command = "seek"; seconds = 10; break;
-                        case KeyEvent.KEYCODE_DPAD_DOWN:
-                        case KeyEvent.KEYCODE_DPAD_UP:
-                            if (down) showPanel();
-                            return true;
                         default: return super.dispatchKeyEvent(event);
                     }
             }
@@ -363,15 +595,17 @@ public class PlayerActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (fullscreen != null) exitFullscreen();
-        else if (panel != null && panel.getVisibility() != View.VISIBLE) showPanel();
+        else if (panel != null && panel.getVisibility() != View.VISIBLE) showPanel(false);
         else super.onBackPressed();
     }
 
     @Override protected void onPause() {
         resumed = false;
         if (web != null) {
+            clearPlaybackOverlay();
             panel.removeCallbacks(poll);
             web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(v=>v.pause())", null);
+            if (posterDeadline != 0) hidePoster();
             web.onPause();
         }
         super.onPause();
@@ -380,7 +614,11 @@ public class PlayerActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        if (web != null) { web.onResume(); refreshPanel(); }
+        if (web != null) {
+            web.onResume();
+            if (ready && !pointer && panel.getVisibility() != View.VISIBLE) control("playback", 0);
+            else refreshPanel();
+        }
     }
 
     @Override protected void onDestroy() {

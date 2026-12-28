@@ -1,9 +1,11 @@
 (function () {
     if (typeof window.rezkaTV === 'function') return;
-    const paid = '[data-premium="1"], .premium, [class*="__premium"], [class*="-premium"], ' +
-        '[title*="Premium" i], [title*="Премиум"], [title*="Преміум"], a[href*="/premium"]';
+    const paid = '.b-prem_translator, [class*="b-prem_"], .pjs-prem-quality, img[src*="prem-icon"], ' +
+        '[data-premium="true" i], [data-is-premium="1"], [data-is_premium="1"], [data-paid="1"], ' +
+        '[class*="premium" i], [aria-label*="premium" i], [title*="подписк"], ' +
+        '[data-premium="1"], [title*="Premium" i], [title*="Премиум"], [title*="Преміум"], a[href*="/premium"]';
     const style = document.createElement('style');
-    style.textContent = paid + '{display:none!important}' + `
+    style.textContent = paid + ', .tv-paid{display:none!important}' + `
         html.tv-mode,html.tv-mode body {overflow:hidden!important;background:#000!important}
         html.tv-mode body * {visibility:hidden!important}
         html.tv-mode .tv-stage,html.tv-mode .tv-stage * {visibility:visible!important}
@@ -35,16 +37,113 @@
             document.querySelector('.b-player') || document.querySelector('video');
     }
     const selectors = [
-        '#translators-list [data-translator_id], .b-translator__item',
+        '.b-translator__item',
         '#simple-seasons-tabs li, .b-simple_season__item',
-        '#simple-episodes-tabs .b-simple_episodes__list.active li, .b-simple_episodes__list.active [data-episode_id]'
+        '#simple-episodes-tabs .b-simple_episodes__list.active li, .b-simple_episodes__list.active [data-episode_id]',
+        '#cdnplayer [data-quality], #player [data-quality], .b-quality__item, .pjs-quality-item'
     ];
-    function options(group) {
+    const QUALITY = 3;
+    const paidLabel = /premium|премиум|преміум|подписк|підписк|pjs-prem-|prem-icon/i;
+    function pageOptions(group) {
         let nodes = Array.from(document.querySelectorAll(selectors[group]));
+        // The site also renders a duplicate list of .b-translator__items without active state.
+        if (group === 0 && !nodes.length)
+            nodes = Array.from(document.querySelectorAll('#translators-list [data-translator_id]'));
         if (group === 2 && !nodes.length)
             nodes = Array.from(document.querySelectorAll('.b-simple_episode__item')).filter(n => n.offsetWidth);
-        return nodes.filter(n => n.textContent.trim() && !n.matches(paid) && !n.querySelector(paid) &&
-            !/premium|премиум|преміум/i.test(n.textContent)).slice(0, 500);
+        return nodes.map(n => {
+            const label = n.textContent.trim();
+            const locked = !!n.closest(paid) || !!n.querySelector(paid) || paidLabel.test(label);
+            if (locked) n.classList.add('tv-paid');
+            else n.classList.remove('tv-paid');
+            return {label, locked, active: n.classList.contains('active') || n.classList.contains('selected'),
+                node: n, pick: () => n.click()};
+        });
+    }
+
+    function qualities() {
+        const player = window.CDNPlayer || window.cdnPlayer || window.player;
+        if (player && typeof player.api === 'function') {
+            try {
+                const values = player.api('qualities');
+                const names = typeof values === 'string' ? values.split(',') : values;
+                if (Array.isArray(names) && names.length) {
+                    const current = player.api('quality');
+                    // Keep the original PlayerJS index even when a paid tier is removed.
+                    return names.map((value, i) => {
+                        const raw = typeof value === 'object' && value
+                            ? String(value.label || value.name || '') : String(value || '');
+                        const label = raw.replace(/<[^>]*>/g, '').trim();
+                        return {label, locked: paidLabel.test(raw) || !!(value && /^(1|true)$/i.test(value.premium)),
+                            active: current === i || current === raw || current === label,
+                            pick: () => player.api('quality', i)};
+                    });
+                }
+            } catch (_) { /* The player may still be initializing. */ }
+        }
+        return pageOptions(QUALITY);
+    }
+
+    function free(items) {
+        return items.filter(item => item.label && !item.locked).slice(0, 500);
+    }
+    function options(group) {
+        return free(group === QUALITY ? qualities() : pageOptions(group));
+    }
+    function episodeLabel(groups) {
+        const season = groups[1].find(item => item.active);
+        const episode = groups[2].find(item => item.active);
+        if (!season || !episode) return '';
+        const value = item => item.label.replace(/сезон|серия/gi, '').trim().slice(0, 60);
+        return 'Сезон ' + value(season) + ' · Серия ' + value(episode);
+    }
+    function resolution(item) {
+        const match = item.label.match(/(\d{3,4})\s*[pр]/i) || item.label.match(/^(\d{3,4})$/);
+        if (match) return Number(match[1]);
+        return /4k/i.test(item.label) ? 2160 : 0;
+    }
+    let preferred, lastChoice;
+    const switching = [];
+    function prepare() {
+        for (let group = 0; group < QUALITY; group++) {
+            const items = pageOptions(group);
+            if (!items.some(item => item.locked)) {
+                switching[group] = null;
+                continue;
+            }
+            const available = free(items);
+            if (!available.length) return false;
+            if (!available.some(item => item.active)) {
+                // A translation change can asynchronously replace seasons, episodes and qualities.
+                if (switching[group] !== available[0].node) {
+                    switching[group] = available[0].node;
+                    available[0].pick();
+                }
+                return false;
+            }
+            switching[group] = null;
+        }
+        const items = qualities();
+        const available = free(items);
+        const locked = items.some(item => item.locked && item.active);
+        if (!available.length) {
+            lastChoice = null;
+            return !items.some(item => item.locked);
+        }
+        const ranked = available.filter(resolution).sort((a, b) => resolution(b) - resolution(a));
+        const target = available.find(item => item.label === preferred) ||
+            ranked.find(item => /^1080\s*[pр]?$/i.test(item.label)) ||
+            ranked.find(item => resolution(item) === 1080) || ranked[0] || (locked && available[0]);
+        const current = items.find(item => item.active);
+        const change = target && JSON.stringify([current && current.label, target.label]);
+        if (!target || target.active) lastChoice = null;
+        else if (lastChoice !== change) {
+            try {
+                target.pick();
+                lastChoice = change;
+            } catch (_) { return !locked; }
+        }
+        return !locked;
     }
     let previous, picture;
     function selectVideo(box) {
@@ -52,6 +151,28 @@
         const videos = Array.from(box.querySelectorAll('video'));
         return videos.find(v => !v.paused && !v.ended) ||
             videos.find(v => v === picture) || videos.find(v => v.currentSrc || v.src) || videos[0];
+    }
+    function bufferedUntil(video) {
+        const ranges = video && video.buffered;
+        if (!ranges) return 0;
+        const time = video.currentTime;
+        for (let i = 0; i < ranges.length; i++) {
+            if (ranges.start(i) <= time && time < ranges.end(i)) return ranges.end(i);
+        }
+        return 0;
+    }
+    function playback(video) {
+        return {
+            paused: video.paused,
+            buffering: !video.paused && !video.ended && !video.error && video.readyState < 3,
+            bufferedUntil: bufferedUntil(video),
+            position: video.currentTime,
+            duration: Number.isFinite(video.duration) ? video.duration : 0
+        };
+    }
+    function hasFrame(video) {
+        return !!video && !video.paused && video.readyState >= 3 &&
+            video.videoWidth > 0 && video.currentTime > 0;
     }
     function displayVideo(video) {
         if (picture === video) return;
@@ -66,10 +187,30 @@
     document.addEventListener('playing', event => {
         const box = stage();
         if (document.documentElement.classList.contains('tv-mode') && box &&
-            box.contains(event.target) && event.target.matches('video')) displayVideo(event.target);
+            box.contains(event.target) && event.target.matches('video')) {
+            displayVideo(event.target);
+            if (!prepare()) event.target.pause();
+        }
     }, true);
     window.rezkaTV = function (action, group, index) {
         const box = stage();
+        if (action === 'volume') {
+            const video = selectVideo(box);
+            if (!video || !Number.isFinite(group)) return null;
+            const current = video.muted ? 0 : Math.round(video.volume * 100);
+            const level = Math.max(0, Math.min(100, current + group));
+            video.volume = level / 100;
+            if (level > 0) video.muted = false;
+            return Math.round(video.volume * 100);
+        }
+        if (action === 'playback') {
+            const video = selectVideo(box);
+            return video ? playback(video) : null;
+        }
+        if (action === 'hasFrame') {
+            const video = selectVideo(box);
+            return video ? hasFrame(video) : null;
+        }
         if (previous && previous !== box) previous.classList.remove('tv-stage');
         previous = box;
         if (box) box.classList.add('tv-stage');
@@ -80,31 +221,44 @@
             return;
         }
         if (action === 'list') return options(group).map(n =>
-            (n.classList.contains('active') ? '✓  ' : '') + n.textContent.trim().slice(0,100));
+            (n.active ? '✓  ' : '') + n.label.slice(0,100));
         if (action === 'pick') {
             const item = options(group)[index];
-            if (item) item.click();
+            if (item) {
+                try { item.pick(); } catch (_) { return false; }
+                if (group === QUALITY) preferred = item.label;
+                lastChoice = null;
+            }
             return !!item;
         }
         const video = selectVideo(box);
         if (video && !video.paused) displayVideo(video);
         if (picture && !picture.isConnected) displayVideo(null);
-        if (action === 'status') return {
-            ready: !!box, groups: selectors.map((_, i) => options(i).length),
-            playing: !!video && !video.paused,
-            position: video ? video.currentTime : 0,
-            duration: video && Number.isFinite(video.duration) ? video.duration : 0
-        };
+        const blocked = (action === 'status' || action === 'play' ||
+            (action === 'toggle' && (!video || video.paused))) && !prepare();
+        if (action === 'status') {
+            const groups = selectors.map((_, i) => options(i));
+            return {
+                ready: !!box && !blocked, blocked, groups: groups.map(items => items.length),
+                episodeLabel: blocked ? '' : episodeLabel(groups),
+                hasFrame: hasFrame(video),
+                playing: !!video && !video.paused,
+                bufferedUntil: bufferedUntil(video),
+                position: video ? video.currentTime : 0,
+                duration: video && Number.isFinite(video.duration) ? video.duration : 0
+            };
+        }
+        if (blocked) return 'blocked';
         if (!video) return false;
         if (action === 'seek') {
-            if (!Number.isFinite(video.duration)) return false;
+            if (!Number.isFinite(video.duration) || video.duration <= 0) return false;
             video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + group));
         } else if (action === 'pause' || (action === 'toggle' && !video.paused)) {
             video.pause();
         } else if (video.currentSrc || video.src) {
             video.play().catch(() => {});
         } else return false;
-        return true;
+        return playback(video);
     };
     window.rezkaTV('status');
 })();

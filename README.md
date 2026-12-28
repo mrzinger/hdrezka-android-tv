@@ -1,15 +1,42 @@
 # Rezka TV
 
-Unofficial Russian-language Android TV client for Android 8.0 and newer. It needs an up-to-date Android System WebView. The app starts at `https://rezka.ag/`. Use **Адрес** to set a trusted HTTPS site that uses the same catalog markup. Only the host is saved. Cross-host top-level redirects are blocked.
+Rezka TV is an unofficial Android TV client with a Russian interface. Browse movies and series by poster, search by title and control playback with the arrows, OK and Back on your TV remote. The app builds a native catalog from the configured site and plays video through Android System WebView.
+
+**[Download RezkaTV.apk](https://github.com/mrzinger/hdrezka-android-tv/releases/latest/download/RezkaTV.apk)** · [Installation and updates](#installing-and-updating-a-release) · [Remote controls](#using-the-remote)
+
+Requires Android 8.0 or newer and an up-to-date Android System WebView. The default site is `https://rezka.ag/`. Use **Адрес** to set a trusted HTTPS site with compatible catalog markup. Only the host is saved. The app blocks top-level redirects to other hosts.
+
+## Screenshots
+
+| Browse the catalog | Choose a season or episode |
+| --- | --- |
+| ![Movie posters with the focused title outlined in green](docs/screenshots/catalog.png) | ![Series controls with Сезон selected](docs/screenshots/series.png) |
+| **Resume playback or change audio** | **Select video quality** |
+| ![Playback timeline and controls with Озвучка selected](docs/screenshots/player.png) | ![Available resolutions with 1080p selected](docs/screenshots/quality.png) |
+
+Captured on an Android TV 14 emulator. Titles and available playback options depend on the site.
+
+## What you can do
+
+- **Find a title.** Browse movies and series, page through results or type two characters for suggestions. The app caches posters so returning to the catalog uses less data.
+- **Set up playback.** Choose an audio track, season, episode and resolution when available. The player remembers your quality choice across episodes on the same page.
+- **Watch with the remote.** Pause, skip ten seconds in either direction and adjust video volume. The timeline shows elapsed time and buffered video.
+- **Handle site-specific controls.** Open **Страница** to use a pointer on the original page. If a page fails to load, **Диагностика** shows recent errors and offers a DNS check.
 
 ## Using the remote
 
 - Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link.
-- Open a title with OK. Use Left and Right to select **Смотреть**, **Озвучка**, **Сезон**, **Серия** or **Страница**. The app only shows selection menus when it finds matching options on the site.
-- During playback, OK toggles playback and Left or Right seeks ten seconds. Up, Down or Back returns to the controls. Back from the controls closes the title. If the site enters fullscreen, Back exits fullscreen first.
+- In **Поиск**, pause after typing at least two characters to see up to five title suggestions from the site. Each suggestion shows a thumbnail, original title, year and rating when available. Press Back to hide the keyboard, then Down and OK to open a suggestion. Choose **Все результаты** or use the keyboard’s search key for the full list. Back closes the search dialog.
+- Open a title with OK. Use Left and Right to select **Смотреть**, **Озвучка**, **Сезон**, **Серия**, **Качество** or **Страница**. The app only shows selection menus when it finds matching options on the site.
+- The player prefers free 1080p, then the highest available free resolution. Use **Качество** to change it for the current title. Your selection carries over to other episodes on the same page when available.
+- During playback, OK toggles playback and Left or Right seeks ten seconds. Pausing opens the same controls as Back, with **Пауза** and the timeline visible. Press Left or Right to browse the menu, or press OK on **Продолжить** to resume. During playback, each seek briefly shows the timeline and a fading **−10 sec** or **+10 sec** label on the corresponding side. Back returns to the controls. The current season and episode appear below the title when the site identifies both. Back from the controls closes the title. If the site enters fullscreen, Back exits fullscreen first.
+- A spinner and **Буферизация…** appear while the video waits for more data at startup or during playback. On the timeline, green shows elapsed time and light blue shows how far you can play from the current position before more data is needed.
+- Press Up or Down while playing or paused to adjust the video volume in 5% steps. The level appears briefly on screen. The dedicated volume buttons still control system audio.
 - Some embedded players restrict direct controls and timing. Choose **Страница** to use the original site with a pointer. Move with the arrows, press OK to click, and hold Up or Down at the screen edge to scroll.
 
-The client skips catalog cards marked premium and hides recognized paid controls on the title page. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site.
+The client skips catalog cards marked premium and hides recognized paid controls on the title page. If the selected translation requires a subscription, the app tries the first free translation. When only paid choices are detected, playback stays blocked. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site.
+
+The catalog and title screen share a poster cache. The app keeps up to 24 MiB of decoded images in memory and up to 64 MiB of poster files in Android's cache directory. The app reuses saved posters for up to seven days. Server cache directives can shorten that period or prevent caching. Clearing the app cache in Android settings removes saved posters. Video streams are excluded.
 
 ## Diagnosing a failed page load
 
@@ -66,7 +93,7 @@ The updater reads update.json from the latest public release. It downloads the A
 
 ## Publishing
 
-After merging, tag the tested commit with v followed by the exact versionName from app/build.gradle. The first signed release uses the following commands on an up-to-date main branch.
+After merging, tag the tested commit with v followed by the exact versionName from app/build.gradle. For example, the first signed release used these commands on an up-to-date main branch.
 
 ```sh
 git tag v1.2.0
