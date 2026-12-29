@@ -42,7 +42,7 @@ import org.junit.Test;
 public class PlaybackTest {
     private static final String PAGE = "https://fixture.invalid/test";
     private static final String STATE = "(()=>{const v=document.querySelector('video');return v&&{" +
-            "time:v.currentTime,paused:v.paused,frames:v.webkitDecodedFrameCount,error:v.error&&v.error.code,episode:v.src.split('#')[1]}})()";
+            "time:v.currentTime,paused:v.paused,frames:v.webkitDecodedFrameCount,error:v.error&&v.error.code+' '+v.error.message,episode:v.src.split('#')[1]}})()";
     private final Instrumentation device = InstrumentationRegistry.getInstrumentation();
     private PlayerActivity player;
     private WebView web;

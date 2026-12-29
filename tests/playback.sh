@@ -17,7 +17,10 @@ gradle :app:installDebug :app:installDebugAndroidTest
 run() {
     adb shell am instrument -w -e class "tv.rezka.client.PlaybackTest#$1" -e phase "$2" -e player "$3" \
         tv.rezka.client.test/androidx.test.runner.AndroidJUnitRunner | tee "$assets/../result.txt"
-    grep -q '^OK (1 test)' "$assets/../result.txt"
+    grep -q '^OK (1 test)' "$assets/../result.txt" && return
+    echo "Failed: $1, $3 player"
+    adb logcat -d -t 400
+    return 1
 }
 for player in site own; do
     adb logcat -c
