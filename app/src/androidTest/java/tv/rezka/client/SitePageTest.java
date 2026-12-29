@@ -53,7 +53,7 @@ public class SitePageTest {
                     .performClick();
             WebView web = find(WebView.class, view -> true);
             site.attach(web);
-            // The first request may already have missed the fixture.
+            // The first request may already have missed the fixture, so replace it.
             web.loadUrl(HOST + "/");
         });
         await("verification page", 30, () -> shown(WebView.class, view -> true));
@@ -105,7 +105,7 @@ public class SitePageTest {
     private static class Fixture extends WebViewClient {
         private final String first, firstHtml, second, secondHtml;
         private WebViewClient client;
-        volatile boolean served, opened, finished;
+        volatile boolean started, opened, finished;
         final StringBuffer events = new StringBuffer();
         private final long start = SystemClock.elapsedRealtime();
 
@@ -128,10 +128,7 @@ public class SitePageTest {
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             String path = request.getUrl().getPath();
             log("request " + path);
-            if (first.equals(path)) {
-                served = true;
-                return html(firstHtml);
-            }
+            if (first.equals(path)) return html(firstHtml);
             if (second.equals(path)) return html(secondHtml);
             if (!"/slow".equals(path)) return null;
             return new WebResourceResponse("image/png", null, new InputStream() {
@@ -153,13 +150,15 @@ public class SitePageTest {
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
             log("started " + url);
+            started = true;
             client.onPageStarted(view, url, icon);
             if (url.equals(HOST + second)) opened = true;
         }
 
         @Override public void onPageFinished(WebView view, String url) {
             log("finished " + url);
-            if (!served) return;
+            // A replaced load also finishes, without starting a page.
+            if (!started) return;
             client.onPageFinished(view, url);
             if (url.equals(HOST + second)) finished = true;
         }
