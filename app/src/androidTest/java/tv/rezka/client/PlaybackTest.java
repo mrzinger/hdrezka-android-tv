@@ -138,7 +138,7 @@ public class PlaybackTest {
         await("first episode", 30, () -> ownPlaying(1));
         assertEquals("First episode", 60, own().getDouble("duration"), 1);
         press(KeyEvent.KEYCODE_BACK);
-        await("episode button", 10, () -> showing("Серия"));
+        await("selected episode on its button", 10, () -> showing("Серия 1"));
         press(KeyEvent.KEYCODE_DPAD_RIGHT);
         press(KeyEvent.KEYCODE_DPAD_RIGHT);
         press(KeyEvent.KEYCODE_DPAD_CENTER);
@@ -151,6 +151,8 @@ public class PlaybackTest {
             return ownPlaying(state, 0.5) && state.getDouble("duration") < 40;
         });
         assertTrue("Started from the beginning", own().getDouble("position") < 15);
+        press(KeyEvent.KEYCODE_BACK);
+        await("new episode on its button", 10, () -> showing("Серия 2"));
     }
 
     @Test public void sitePlayerTakesOverWhenOwnPlayerFails() throws Exception {

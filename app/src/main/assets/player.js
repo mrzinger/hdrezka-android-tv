@@ -95,12 +95,18 @@
     function options(group) {
         return free(group === QUALITY ? qualities() : pageOptions(group));
     }
-    function episodeLabel(groups) {
-        const season = groups[1].find(item => item.active);
-        const episode = groups[2].find(item => item.active);
-        if (!season || !episode) return '';
-        const value = item => item.label.replace(/сезон|серия/gi, '').trim().slice(0, 60);
-        return 'Сезон ' + value(season) + ' · Серия ' + value(episode);
+    // Names the selected audio, season and episode. A name is empty when the site marks none.
+    function selection(groups) {
+        return groups.slice(0, QUALITY).map((items, group) => {
+            const item = items.find(item => item.active);
+            if (!item) return '';
+            const name = group === 0 ? item.label : item.label.replace(/сезон|серия/gi, '');
+            return name.replace(/\s+/g, ' ').trim().slice(0, 60);
+        });
+    }
+    function episodeLabel(selected) {
+        const [, season, episode] = selected;
+        return season && episode ? 'Сезон ' + season + ' · Серия ' + episode : '';
     }
     function resolution(item) {
         const match = item.label.match(/(\d{3,4})\s*[pр]/i) || item.label.match(/^(\d{3,4})$/);
@@ -421,11 +427,12 @@
             (action === 'toggle' && (!video || video.paused))) && !prepare();
         if (action === 'status') {
             const groups = selectors.map((_, i) => options(i));
+            const selected = selection(groups);
             const region = regionBlocked(box, video);
             return {
                 ready: !!box && !blocked && !region, blocked, paidOnly: paidOnly(), regionBlocked: region,
-                groups: groups.map(items => items.length),
-                episodeLabel: blocked ? '' : episodeLabel(groups),
+                groups: groups.map(items => items.length), selected,
+                episodeLabel: blocked ? '' : episodeLabel(selected),
                 hasFrame: hasFrame(video),
                 playing: !!video && !video.paused,
                 bufferedUntil: bufferedUntil(video),

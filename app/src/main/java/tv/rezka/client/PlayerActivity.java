@@ -14,7 +14,7 @@ public class PlayerActivity extends Activity {
     private static final String PLAYBACK_HINT = "OK — пауза    ← → — 10 секунд    ↑ ↓ — громкость    Назад — меню";
     private static final String LOADING_HINT = "Загрузка плеера…";
     private static final String PAUSED_HINT = "OK — выбрать    ← → — меню    ↑ ↓ — громкость";
-    private static final String DETAILS_HINT = "↑ ↓ — листать    ← → — меню    OK или Назад — скрыть";
+    private static final String DETAILS_HINT = "↑ ↓ — листать    ← → — меню    OK  или  Назад — скрыть";
     private WebView web;
     private LinearLayout loading;
     private TextView episodeLabel, panelEpisode;
@@ -154,24 +154,34 @@ public class PlayerActivity extends Activity {
         return t;
     }
 
-    private TextView button(LinearLayout row, String name, Runnable action) {
-        TextView t = text(name, 16);
+    private void setIcon(TextView button, int icon) {
+        android.graphics.drawable.Drawable image = icon == 0 ? null : getDrawable(icon);
+        if (image != null) image.setBounds(0, 0, dp(16), dp(16));
+        button.setCompoundDrawablesRelative(image, null, null, null);
+    }
+
+    private TextView button(LinearLayout row, String name, int icon, Runnable action) {
+        TextView t = text(name, 14);
+        t.setCompoundDrawablePadding(dp(6));
+        setIcon(t, icon);
         t.setFocusableInTouchMode(true);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(13), 0, dp(13), 0);
+        t.setPadding(dp(10), 0, dp(10), 0);
         t.setOnClickListener(v -> action.run());
         View.OnFocusChangeListener highlight = (v, focus) -> {
             GradientDrawable background = new GradientDrawable();
             background.setCornerRadius(dp(8));
             background.setColor(focus ? 0xff57e4bd : 0xff273349);
             t.setBackground(background);
-            t.setTextColor(focus ? 0xff101622 : Color.WHITE);
+            int color = focus ? 0xff101622 : Color.WHITE;
+            t.setTextColor(color);
+            t.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(color));
             if (t == details) updateDetailsHint();
         };
         t.setOnFocusChangeListener(highlight);
         highlight.onFocusChange(t, false);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(46));
-        lp.rightMargin = dp(8);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(38));
+        lp.rightMargin = dp(6);
         row.addView(t, lp);
         return t;
     }
@@ -201,19 +211,20 @@ public class PlayerActivity extends Activity {
         controls.setHorizontalScrollBarEnabled(false);
         controls.addView(row, -2, -2);
         panel.addView(controls, -1, -2);
-        play = button(row, "▶ Смотреть", () -> control("play", 0));
-        details = button(row, "Инфо", this::toggleDetails);
+        play = button(row, "Смотреть", R.drawable.menu_play, () -> control("play", 0));
+        details = button(row, "Инфо", R.drawable.menu_info, this::toggleDetails);
         for (int i = 0; i < groups.length; i++) {
             final int group = i;
-            choices[i] = button(row, groups[i], () -> choose(group));
+            choices[i] = button(row, groups[i], i == 3 ? R.drawable.menu_quality : 0, () -> choose(group));
+            choices[i].setMaxWidth(dp(220));
             choices[i].setVisibility(View.GONE);
         }
-        bookmark = button(row, "", this::toggleBookmark);
+        bookmark = button(row, "", 0, this::toggleBookmark);
         labelBookmark(Bookmarks.load(this).contains(getIntent().getStringExtra("url")));
         ownPlayer = settings().getBoolean("own", false);
-        playerChoice = button(row, "", this::togglePlayer);
+        playerChoice = button(row, "", R.drawable.menu_tv, this::togglePlayer);
         labelPlayer();
-        original = button(row, "Страница", () -> {
+        original = button(row, "Страница", R.drawable.menu_address, () -> {
             hideDetails();
             reopen = false;
             resumeAt = 0;
@@ -355,9 +366,11 @@ public class PlayerActivity extends Activity {
                 (detailsScroll.canScrollVertically(-1) || detailsScroll.canScrollVertically(1));
     }
 
+    private void showHint(String hint) { note.setText(Hint.of(this, hint)); }
+
     private void updateDetailsHint() {
-        if (scrollingDetails() && ready) note.setText(DETAILS_HINT);
-        else if (DETAILS_HINT.contentEquals(note.getText())) note.setText(pausedMenu ? PAUSED_HINT : PLAYBACK_HINT);
+        if (scrollingDetails() && ready) showHint(DETAILS_HINT);
+        else if (DETAILS_HINT.contentEquals(note.getText())) showHint(pausedMenu ? PAUSED_HINT : PLAYBACK_HINT);
     }
 
     private void hideDetails() {
@@ -401,7 +414,7 @@ public class PlayerActivity extends Activity {
         body.addView(detailText("Загрузка…", 17, Color.WHITE));
         body.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             boolean overflow = body.getHeight() > scroll.getHeight();
-            heading.setText(overflow ? "ИНФОРМАЦИЯ   ↑ ↓" : "ИНФОРМАЦИЯ");
+            heading.setText(Hint.of(this, overflow ? "ИНФОРМАЦИЯ   ↑ ↓" : "ИНФОРМАЦИЯ"));
             updateDetailsHint();
         });
         readDetails(scroll, body, 40);
@@ -475,7 +488,10 @@ public class PlayerActivity extends Activity {
         bookmarks.save(this);
     }
 
-    private void labelBookmark(boolean saved) { bookmark.setText(saved ? "★ В закладках" : "☆ В закладки"); }
+    private void labelBookmark(boolean saved) {
+        bookmark.setText(saved ? "В закладках" : "В закладки");
+        setIcon(bookmark, saved ? R.drawable.menu_bookmark : R.drawable.menu_bookmark_add);
+    }
 
     private class Timeline extends LinearLayout {
         private final TextView position = text("", 15);
@@ -635,7 +651,7 @@ public class PlayerActivity extends Activity {
         panel.setVisibility(View.VISIBLE);
         panel.bringToFront();
         volumeLabel.bringToFront();
-        note.setText(paused ? PAUSED_HINT : PLAYBACK_HINT);
+        showHint(paused ? PAUSED_HINT : PLAYBACK_HINT);
         play.requestFocus();
         refreshPanel();
     }
@@ -667,15 +683,15 @@ public class PlayerActivity extends Activity {
                 int elapsed = state.optInt("position");
                 if (pausedMenu && (!found || state.optBoolean("playing"))) {
                     pausedMenu = false;
-                    note.setText(PLAYBACK_HINT);
+                    showHint(PLAYBACK_HINT);
                 }
                 panelTimeline.update(state, pausedMenu);
                 play.setText(state.optBoolean("playing") ? "К видео" :
-                        pausedMenu || (elapsed > 0 && elapsed < duration) ? "▶ Продолжить" : "▶ Смотреть");
+                        pausedMenu || (elapsed > 0 && elapsed < duration) ? "Продолжить" : "Смотреть");
                 if (found != ready) {
                     ready = found;
                     if (ready) {
-                        note.setText(scrollingDetails() ? DETAILS_HINT : PLAYBACK_HINT);
+                        showHint(scrollingDetails() ? DETAILS_HINT : PLAYBACK_HINT);
                         if (detailsOverlay == null) play.requestFocus();
                     }
                 }
@@ -691,7 +707,10 @@ public class PlayerActivity extends Activity {
                         ? LOADING_HINT
                         : "Плеер не найден. Откройте «Страница» для проверки.");
                 JSONArray counts = state.getJSONArray("groups");
+                JSONArray selected = state.getJSONArray("selected");
                 for (int i = 0; i < choices.length; i++) {
+                    String name = selected.optString(i);
+                    choices[i].setText(name.isEmpty() ? groups[i] : groups[i] + (i == 0 ? ": " : " ") + name);
                     if (counts.optInt(i) == 0 && choices[i].hasFocus()) play.requestFocus();
                     choices[i].setVisibility(counts.optInt(i) > 0 ? View.VISIBLE : View.GONE);
                 }
@@ -736,7 +755,7 @@ public class PlayerActivity extends Activity {
                                 if ("true".equals(picked) && episode) {
                                     pausedMenu = false;
                                     showPoster();
-                                    note.setText(PLAYBACK_HINT);
+                                    showHint(PLAYBACK_HINT);
                                     refreshPanel();
                                     return;
                                 }
