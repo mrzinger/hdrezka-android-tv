@@ -107,6 +107,74 @@
         if (match) return Number(match[1]);
         return /4k/i.test(item.label) ? 2160 : 0;
     }
+    // The app can play the stream itself. It needs the address behind the selected video: a direct
+    // one on the element, or for a blob the playlist that a script requested for it.
+    let appPlays = false, waiting = null, resolved = null, deadline = null;
+    const SOURCE_TIMEOUT = 10000;
+    const playlists = [], lengths = new Map();
+    if (typeof PerformanceObserver === 'function') {
+        new PerformanceObserver(list => list.getEntries().forEach(entry => {
+            if (!/^https:[^?#]*\.m3u8([?#]|$)/i.test(entry.name)) return;
+            playlists.push({url: entry.name, time: entry.startTime});
+            if (playlists.length > 50) playlists.shift();
+        })).observe({type: 'resource', buffered: true});
+    }
+    function mediaSrc(video) {
+        return video && (video.src || video.currentSrc) || '';
+    }
+    function address(video) {
+        const src = mediaSrc(video);
+        if (/^https:/i.test(src)) return src;
+        return resolved && resolved.src === src ? resolved.url : '';
+    }
+    // The site replaces the video's source some time after an option changes.
+    function expectSource() {
+        const video = selectVideo(stage());
+        waiting = {src: mediaSrc(video), address: address(video), since: performance.now()};
+        deadline = null;
+    }
+    // Returns a playlist's length in seconds, or undefined while it loads. Unreadable ones match nothing.
+    function playlistLength(url) {
+        if (!lengths.has(url)) {
+            lengths.set(url, undefined);
+            window.fetch(url, {credentials: 'omit'}).then(r => r.ok ? r.text() : '').then(text => {
+                const parts = text.match(/^#EXTINF:[\d.]+/gm) || [];
+                lengths.set(url, parts.reduce((sum, part) => sum + Number(part.slice(8)), 0));
+            }).catch(() => lengths.set(url, 0));
+        }
+        return lengths.get(url);
+    }
+    // Returns the address, '' while it is not known yet, or null when several playlists fit the video.
+    function findSource(video) {
+        const src = mediaSrc(video);
+        if (waiting && src === waiting.src) return '';
+        if (!/^blob:/i.test(src)) return address(video);
+        if (!waiting && address(video)) return address(video);
+        if (!Number.isFinite(video.duration) || video.duration <= 0) return '';
+        // Other playlists on the page, such as the previous episode's, don't belong to this video.
+        const urls = new Set(playlists.filter(item => !waiting ||
+            (item.time >= waiting.since && item.url !== waiting.address)).map(item => item.url));
+        const found = Array.from(urls).map(url => ({url, length: playlistLength(url)}));
+        if (found.some(item => item.length === undefined)) return '';
+        const matches = found.filter(item => item.length > 0 && Math.abs(item.length - video.duration) <= 1);
+        if (matches.length > 1) return null;
+        return matches.length ? matches[0].url : '';
+    }
+    function source(video) {
+        if (!prepare()) return 'blocked';
+        if (!video) return null;
+        const url = findSource(video);
+        if (url === '') {
+            if (deadline === null) deadline = Date.now() + SOURCE_TIMEOUT;
+            if (Date.now() < deadline) return {pending: true};
+        }
+        waiting = deadline = null;
+        if (!url) return null;
+        resolved = {src: mediaSrc(video), url};
+        appPlays = true;
+        if (!video.paused) video.pause();
+        return {url};
+    }
     let preferred, lastChoice;
     const switching = [];
     // The site can briefly keep the paid translation's qualities after a free one is selected.
@@ -135,6 +203,7 @@
                 // A translation change can asynchronously replace seasons, episodes and qualities.
                 if (switching[group] !== available[0].node) {
                     switching[group] = available[0].node;
+                    expectSource();
                     available[0].pick();
                 }
                 return 'switching';
@@ -157,6 +226,7 @@
         if (!target || target.active) lastChoice = null;
         else if (lastChoice !== change) {
             try {
+                expectSource();
                 target.pick();
                 lastChoice = change;
             } catch (_) { /* Retry on the next check. */ }
@@ -190,7 +260,10 @@
             bufferingPercent: Math.round(100 *
                 Math.max(0, Math.min(1, (until - video.currentTime) / RESUME_SECONDS))),
             position: video.currentTime,
-            duration: Number.isFinite(video.duration) ? video.duration : 0
+            duration: Number.isFinite(video.duration) ? video.duration : 0,
+            width: video.videoWidth || 0,
+            height: video.videoHeight || 0,
+            dropped: video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().droppedVideoFrames : 0
         };
     }
     function hasFrame(video) {
@@ -212,7 +285,7 @@
         if (document.documentElement.classList.contains('tv-mode') && box &&
             box.contains(event.target) && event.target.matches('video')) {
             displayVideo(event.target);
-            if (!prepare()) event.target.pause();
+            if (!prepare() || appPlays) event.target.pause();
         }
     }, true);
     function readDetails(doc) {
@@ -323,6 +396,7 @@
         if (box) box.classList.add('tv-stage');
         document.documentElement.classList.toggle('tv-mode', action !== 'page');
         if (action === 'page') {
+            appPlays = false;
             displayVideo(null);
             if (box) box.scrollIntoView({block:'center'});
             return;
@@ -332,6 +406,7 @@
         if (action === 'pick') {
             const item = options(group)[index];
             if (item) {
+                if (!item.active) expectSource();
                 try { item.pick(); } catch (_) { return false; }
                 if (group === QUALITY) preferred = item.label;
                 lastChoice = null;
@@ -339,6 +414,7 @@
             return !!item;
         }
         const video = selectVideo(box);
+        if (action === 'source') return source(video);
         if (video && !video.paused) displayVideo(video);
         if (picture && !picture.isConnected) displayVideo(null);
         const blocked = (action === 'status' || action === 'play' ||
@@ -365,6 +441,12 @@
         } else if (action === 'pause' || (action === 'toggle' && !video.paused)) {
             video.pause();
         } else if (video.currentSrc || video.src) {
+            // Continue from where the app's own player stopped.
+            if (group > 0) {
+                if (video.readyState >= 1) video.currentTime = group;
+                else video.addEventListener('loadedmetadata', () => { video.currentTime = group; }, {once: true});
+            }
+            appPlays = false;
             video.play().catch(() => {});
         } else return false;
         return playback(video);

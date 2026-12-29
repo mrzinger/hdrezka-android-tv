@@ -32,6 +32,9 @@ android {
 
 dependencies {
     implementation 'androidx.core:core:1.13.1'
+    // 1.10 and later need compileSdk 36.
+    implementation 'androidx.media3:media3-exoplayer:1.9.5'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.9.5'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     androidTestImplementation 'androidx.test:runner:1.6.2'
