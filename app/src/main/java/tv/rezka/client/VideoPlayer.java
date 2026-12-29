@@ -95,6 +95,10 @@ final class VideoPlayer extends FrameLayout {
         state.put("bufferingPercent", Math.min(100, Math.round(100.0 * ahead / RESUME_MILLIS)));
         state.put("position", position() / 1000.0);
         state.put("duration", duration() / 1000.0);
+        state.put("width", player.getVideoSize().width);
+        state.put("height", player.getVideoSize().height);
+        DecoderCounters counters = player.getVideoDecoderCounters();
+        state.put("dropped", counters == null ? 0 : counters.droppedBufferCount);
     }
 
     /** Returns JSON text, like WebView.evaluateJavascript. */

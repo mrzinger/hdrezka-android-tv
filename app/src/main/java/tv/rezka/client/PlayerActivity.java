@@ -86,6 +86,7 @@ public class PlayerActivity extends Activity {
                 if (opening) reopen = true;
                 closeVideo();
                 ownFailed = false;
+                labelPlayer();
                 pausedMenu = false;
                 clearPlaybackOverlay();
                 if (posterDeadline != 0) hidePoster();
@@ -228,7 +229,26 @@ public class PlayerActivity extends Activity {
 
     private android.content.SharedPreferences settings() { return getSharedPreferences("player", MODE_PRIVATE); }
 
-    private void labelPlayer() { playerChoice.setText(ownPlayer ? R.string.player_own : R.string.player_site); }
+    private void labelPlayer() {
+        playerChoice.setText(!ownPlayer ? R.string.player_site
+                : ownFailed ? R.string.player_site_fallback : R.string.player_own);
+    }
+
+    /** Records the active player and its state, then opens the log. */
+    private void showDiagnostics() {
+        String host = getIntent().getStringExtra("host");
+        String name = video != null ? "свой" : "сайта";
+        playback("playback", 0, result -> {
+            if (isDestroyed() || isFinishing()) return;
+            try {
+                JSONObject state = new JSONObject(result);
+                double ahead = Math.max(0, state.optDouble("bufferedUntil", 0) - state.optDouble("position", 0));
+                Diagnostics.add(getString(R.string.player_state, name, state.optInt("width"),
+                        state.optInt("height"), ahead, state.optInt("dropped")));
+            } catch (JSONException ignored) { /* Embedded player or no video. */ }
+            Diagnostics.show(this, host);
+        });
+    }
 
     private void togglePlayer() {
         ownPlayer = !ownPlayer;
@@ -305,6 +325,7 @@ public class PlayerActivity extends Activity {
         if (video != null && video.position() > 0) resumeAt = video.position();
         closeVideo();
         ownFailed = true;
+        labelPlayer();
         Toast.makeText(this, R.string.player_fallback, Toast.LENGTH_LONG).show();
         boolean menu = panel.getVisibility() == View.VISIBLE;
         if (play && ready && !menu) control("play", 0);
@@ -699,6 +720,7 @@ public class PlayerActivity extends Activity {
                                 boolean episode = group == 1 || group == 2;
                                 if ("true".equals(picked)) {
                                     ownFailed = false;
+                                    labelPlayer();
                                     if (episode) resumeAt = 0;
                                     if (video != null) {
                                         // The page now loads another stream. Reopen it once its address appears.
@@ -891,7 +913,7 @@ public class PlayerActivity extends Activity {
         switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_MENU:
                 if (down && event.getRepeatCount() == 0)
-                    Diagnostics.show(this, getIntent().getStringExtra("host"));
+                    showDiagnostics();
                 break;
             case KeyEvent.KEYCODE_DPAD_LEFT: if (down) move(-step, 0, false); break;
             case KeyEvent.KEYCODE_DPAD_RIGHT: if (down) move(step, 0, false); break;

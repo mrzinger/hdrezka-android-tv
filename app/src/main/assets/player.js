@@ -107,39 +107,70 @@
         if (match) return Number(match[1]);
         return /4k/i.test(item.label) ? 2160 : 0;
     }
-    // The app can play the stream itself. It reads the address the site's player uses for the
-    // current free options: a direct one on the video element, or a playlist requested by script.
-    let appPlays = false, playlist = '', requests = 0, waiting = null;
+    // The app can play the stream itself. It needs the address behind the selected video: a direct
+    // one on the element, or for a blob the playlist that a script requested for it.
+    let appPlays = false, waiting = null, resolved = null, deadline = null;
     const SOURCE_TIMEOUT = 10000;
+    const playlists = [], lengths = new Map();
     if (typeof PerformanceObserver === 'function') {
         new PerformanceObserver(list => list.getEntries().forEach(entry => {
             if (!/^https:[^?#]*\.m3u8([?#]|$)/i.test(entry.name)) return;
-            playlist = entry.name;
-            requests++;
+            playlists.push({url: entry.name, time: entry.startTime});
+            if (playlists.length > 50) playlists.shift();
         })).observe({type: 'resource', buffered: true});
     }
-    function address(video) {
-        const direct = video && (video.src || video.currentSrc) || '';
-        if (/^https:/i.test(direct)) return direct;
-        return /^blob:/i.test(direct) ? playlist : '';
+    function mediaSrc(video) {
+        return video && (video.src || video.currentSrc) || '';
     }
-    // The site replaces the address some time after an option changes.
+    function address(video) {
+        const src = mediaSrc(video);
+        if (/^https:/i.test(src)) return src;
+        return resolved && resolved.src === src ? resolved.url : '';
+    }
+    // The site replaces the video's source some time after an option changes.
     function expectSource() {
         const video = selectVideo(stage());
-        waiting = {requests, address: address(video), until: Date.now() + SOURCE_TIMEOUT};
+        waiting = {src: mediaSrc(video), address: address(video), since: performance.now()};
+        deadline = null;
+    }
+    // Returns a playlist's length in seconds, or undefined while it loads. Unreadable ones match nothing.
+    function playlistLength(url) {
+        if (!lengths.has(url)) {
+            lengths.set(url, undefined);
+            window.fetch(url, {credentials: 'omit'}).then(r => r.ok ? r.text() : '').then(text => {
+                const parts = text.match(/^#EXTINF:[\d.]+/gm) || [];
+                lengths.set(url, parts.reduce((sum, part) => sum + Number(part.slice(8)), 0));
+            }).catch(() => lengths.set(url, 0));
+        }
+        return lengths.get(url);
+    }
+    // Returns the address, '' while it is not known yet, or null when several playlists fit the video.
+    function findSource(video) {
+        const src = mediaSrc(video);
+        if (waiting && src === waiting.src) return '';
+        if (!/^blob:/i.test(src)) return address(video);
+        if (!waiting && address(video)) return address(video);
+        if (!Number.isFinite(video.duration) || video.duration <= 0) return '';
+        // Other playlists on the page, such as the previous episode's, don't belong to this video.
+        const urls = new Set(playlists.filter(item => !waiting ||
+            (item.time >= waiting.since && item.url !== waiting.address)).map(item => item.url));
+        const found = Array.from(urls).map(url => ({url, length: playlistLength(url)}));
+        if (found.some(item => item.length === undefined)) return '';
+        const matches = found.filter(item => item.length > 0 && Math.abs(item.length - video.duration) <= 1);
+        if (matches.length > 1) return null;
+        return matches.length ? matches[0].url : '';
     }
     function source(video) {
         if (!prepare()) return 'blocked';
         if (!video) return null;
-        const url = address(video);
-        const scripted = /^blob:/i.test(video.src || '');
-        if (!url && !waiting) expectSource();
-        if (waiting && (!url || (scripted ? requests === waiting.requests : url === waiting.address))) {
-            if (Date.now() < waiting.until) return {pending: true};
-            waiting = null;
-            return null;
+        const url = findSource(video);
+        if (url === '') {
+            if (deadline === null) deadline = Date.now() + SOURCE_TIMEOUT;
+            if (Date.now() < deadline) return {pending: true};
         }
-        waiting = null;
+        waiting = deadline = null;
+        if (!url) return null;
+        resolved = {src: mediaSrc(video), url};
         appPlays = true;
         if (!video.paused) video.pause();
         return {url};
@@ -229,7 +260,10 @@
             bufferingPercent: Math.round(100 *
                 Math.max(0, Math.min(1, (until - video.currentTime) / RESUME_SECONDS))),
             position: video.currentTime,
-            duration: Number.isFinite(video.duration) ? video.duration : 0
+            duration: Number.isFinite(video.duration) ? video.duration : 0,
+            width: video.videoWidth || 0,
+            height: video.videoHeight || 0,
+            dropped: video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().droppedVideoFrames : 0
         };
     }
     function hasFrame(video) {

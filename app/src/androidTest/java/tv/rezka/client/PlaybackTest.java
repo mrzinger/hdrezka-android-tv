@@ -162,6 +162,10 @@ public class PlaybackTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         await("site playback", 40, () -> own().length() == 0 && playing(1));
         await("visible picture", 15, this::pictureVisible);
+        press(KeyEvent.KEYCODE_BACK);
+        await("fallback label", 10, () -> showing("Плеер: сайта (резервный)"));
+        assertTrue("Preference kept", device.getTargetContext()
+                .getSharedPreferences("player", 0).getBoolean("own", false));
     }
 
     @Test public void playsPausesSeeksAndResumes() throws Exception {

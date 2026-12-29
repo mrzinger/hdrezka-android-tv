@@ -1,6 +1,7 @@
 var window = {};
 var now = 1000;
 Date.now = () => now;
+performance.now = () => now;
 var observed;
 var PerformanceObserver = function (callback) { observed = callback; this.observe = function () {}; };
 var mode = false, picked = false, centered = false;
@@ -273,7 +274,16 @@ async function checkPlayer() {
     if (tv('seek', -10) !== false) throw Error('unknown duration');
     video.duration = 60;
     // The app's own player reads the address the site's player uses.
-    const manifest = name => observed({getEntries: () => [{name}]});
+    // The address must belong to the selected video, whose length matches its playlist.
+    const lengths = {};
+    window.fetch = async url => ({ok: true, text: async () => '#EXTM3U\n#EXTINF:' + (lengths[url] - 6) +
+        ',\na.ts\n#EXTINF:6.0,\nb.ts\n'});
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+    const manifest = (name, seconds) => {
+        lengths[name] = seconds;
+        observed({getEntries: () => [{name, startTime: now}]});
+    };
+    const resolve = async () => { tv('source'); await settle(); return tv('source'); };
     qualities = ['720p', '1080p'];
     quality = 1;
     video.src = 'https://cdn.example/a.mp4';
@@ -283,12 +293,38 @@ async function checkPlayer() {
     if (!tv('source').pending) throw Error('wait for the new quality');
     video.src = 'blob:https://tv.example/1';
     if (!tv('source').pending) throw Error('wait for the scripted playlist');
-    manifest('https://cdn.example/seg-1.ts');
-    manifest('http://cdn.example/plain.m3u8');
-    if (!tv('source').pending) throw Error('ignore segments and insecure playlists');
-    manifest('https://cdn.example/720.mp4:hls:manifest.m3u8');
-    if (tv('source').url !== 'https://cdn.example/720.mp4:hls:manifest.m3u8') throw Error('scripted playlist');
+    manifest('https://cdn.example/seg-1.ts', 60);
+    manifest('http://cdn.example/plain.m3u8', 60);
+    if (!(await resolve()).pending) throw Error('ignore segments and insecure playlists');
+    manifest('https://cdn.example/720.mp4:hls:manifest.m3u8', 60);
+    if ((await resolve()).url !== 'https://cdn.example/720.mp4:hls:manifest.m3u8') throw Error('scripted playlist');
+    // Unrelated requests arrive before the site has switched to the next episode.
+    now += 1000;
+    const listed = episodes;
+    episodes = [Object.assign({}, choice, {textContent: '2', classList: {add() {}, remove() {}, contains: () => false}})];
+    tv('pick', 2, 0);
+    manifest('https://cdn.example/720.mp4:hls:manifest.m3u8', 60);
+    manifest('https://ads.example/preload.m3u8', 15);
+    if (!(await resolve()).pending) throw Error('unrelated playlists before the episode changes');
+    video.src = 'blob:https://tv.example/2';
+    video.duration = NaN;
+    if (!(await resolve()).pending) throw Error('wait for the new video to load');
+    video.duration = 45;
+    if (!(await resolve()).pending) throw Error('unrelated playlists after the episode changes');
+    manifest('https://cdn.example/episode-2.m3u8', 45.4);
+    if ((await resolve()).url !== 'https://cdn.example/episode-2.m3u8') throw Error('playlist of the new episode');
+    manifest('https://cdn.example/other.m3u8', 45);
+    if (tv('source').url !== 'https://cdn.example/episode-2.m3u8') throw Error('keep the address of the same video');
+    tv('pick', 2, 0);
+    video.src = 'blob:https://tv.example/3';
+    manifest('https://cdn.example/x.m3u8', 45);
+    manifest('https://cdn.example/y.m3u8', 45);
+    if (await resolve() !== null) throw Error('fall back when two playlists fit');
+    episodes = listed;
+    video.duration = 60;
     tv('pick', 3, 1);
+    // Time spent in the menu does not count towards the wait.
+    now += 60000;
     if (!tv('source').pending) throw Error('do not reuse the previous playlist');
     now += 10000;
     if (tv('source') !== null) throw Error('give up on a missing address');
