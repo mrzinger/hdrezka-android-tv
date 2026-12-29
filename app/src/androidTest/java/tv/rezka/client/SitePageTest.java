@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.SystemClock;
+import android.util.Base64;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -20,6 +21,7 @@ import android.widget.GridView;
 import android.widget.TextView;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import org.junit.After;
@@ -61,10 +63,17 @@ public class SitePageTest {
         awaitCovered("catalog", () -> shown(GridView.class, view -> ((GridView) view).getCount() == 1));
     }
 
-    @Test public void keepsPlayerCoveredWhenAudioOpensAnotherPage() {
+    @Test public void keepsPlayerCoveredWhenAudioOpensAnotherPage() throws Exception {
         // Another test may have left the app's own player selected.
         device.getTargetContext().getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit();
-        String player = "<div id=\"cdnplayer\" style=\"width:640px;height:360px\"></div>";
+        ByteArrayOutputStream clip = new ByteArrayOutputStream();
+        try (InputStream in = device.getContext().getAssets().open("clip.mp4")) {
+            byte[] buffer = new byte[8192];
+            int length;
+            while ((length = in.read(buffer)) != -1) clip.write(buffer, 0, length);
+        }
+        String player = "<div id='cdnplayer'><video preload='auto' src='data:video/mp4;base64," +
+                Base64.encodeToString(clip.toByteArray(), Base64.NO_WRAP) + "'></video></div>";
         site = new Fixture("/title", "<html><body>" + player +
                 "<a class=\"b-translator__item active\">First</a>" +
                 "<a class=\"b-translator__item\" href=\"/dub\">Second</a></body></html>",
@@ -80,7 +89,7 @@ public class SitePageTest {
         // Start playback to remove the cover, then return to the menu.
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         press(KeyEvent.KEYCODE_BACK);
-        await("audio menu", 10, () -> shown(TextView.class, view -> "Озвучка".contentEquals(((TextView) view).getText())));
+        await("audio menu", 10, () -> note("Озвучка"));
         press(KeyEvent.KEYCODE_DPAD_RIGHT);
         press(KeyEvent.KEYCODE_DPAD_RIGHT);
         press(KeyEvent.KEYCODE_DPAD_CENTER);

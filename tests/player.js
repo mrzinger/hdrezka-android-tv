@@ -6,7 +6,7 @@ var observed;
 var PerformanceObserver = function (callback) { observed = callback; this.observe = function () {}; };
 var mode = false, picked = false, centered = false;
 var video = {
-    volume: 1, muted: false, paused: true, src: 'movie', currentTime: 3, duration: 60,
+    readyState: 4, volume: 1, muted: false, paused: true, src: 'movie', currentTime: 3, duration: 60,
     play: function () { this.paused = false; return Promise.resolve(); },
     pause: function () { this.paused = true; },
     matches: function (s) { return s === 'video'; },
@@ -157,6 +157,44 @@ async function checkPlayer() {
     if (tv('status').selected.join('|') !== 'Track A|2|7') throw Error('selected series options');
     episodes[0].textContent = '8';
     if (tv('status').episodeLabel !== 'Сезон 2 · Серия 8') throw Error('changed episode');
+    const savedEpisode = tv('status').episodeChoices;
+    if (JSON.stringify(savedEpisode) !== '["2","8"]') throw Error('remember episode for audio switch');
+    for (const list of [seasons, episodes]) {
+        const selected = list[0];
+        let active = false;
+        list[0] = Object.assign({}, selected, {
+            classList: {add() {}, remove() {}, contains: name => name === 'active' && active},
+            click: () => {active = true;}
+        });
+    }
+    for (const src of ['season2', 'episode8']) {
+        const restoring = tv('status', savedEpisode);
+        if (restoring.ready || !restoring.restoring) throw Error('hold controls while restoring episode');
+        if (tv('status', savedEpisode).ready) throw Error('wait for replacement media');
+        video.currentSrc = src;
+    }
+    if (!tv('status', savedEpisode).ready) throw Error('restored episode ready');
+    const checkpoint = {position: 37.25, paused: true};
+    if (!tv('status', ['missing','8'], checkpoint).ready || video.currentTime !== 3)
+        throw Error('never seek a different episode');
+    video.paused = false;
+    if (tv('status', savedEpisode, checkpoint).ready || !video.paused || video.currentTime !== 37.25)
+        throw Error('seek to paused checkpoint before unlocking');
+    video.seeking = true;
+    if (tv('status', savedEpisode, checkpoint).ready) throw Error('seek still pending');
+    video.seeking = false;
+    if (!tv('status', savedEpisode, checkpoint).ready || !video.paused) throw Error('stay paused');
+    checkpoint.paused = false;
+    if (!tv('status', savedEpisode, checkpoint).ready || video.paused) throw Error('resume playing checkpoint');
+    video.paused = true;
+    video.currentTime = 3;
+    video.readyState = 2;
+    if (tv('status').ready) throw Error('wait for playable data');
+    video.readyState = 3;
+    if (!tv('status').ready) throw Error('can play');
+    video.error = {code: 3};
+    if (tv('status').ready || !tv('status').mediaError) throw Error('failed media');
+    video.error = null;
     video.readyState = 4;
     video.currentTime = 0;
     if (tv('status').hasFrame !== false) throw Error('keep film poster before playback');
@@ -215,13 +253,15 @@ async function checkPlayer() {
     document.querySelector = sel => sel === '#player' ? box : null;
     if (tv('status').ready || !tv('status').regionBlocked) throw Error('explain region block');
     box.innerText = 'Загрузка';
-    if (!tv('status').ready || tv('status').regionBlocked) throw Error('player box without region message');
+    if (tv('status').ready || tv('status').regionBlocked) throw Error('empty player is still loading');
     document.querySelector = query;
     if (tv('status').regionBlocked) throw Error('playable video is not region blocked');
     if (quality !== 3 || tv('status').groups[3] !== 3 ||
         tv('list',3).join('|') !== '720p|2160p|✓  1080p') throw Error('free 1080p default');
     if (!tv('pick',3,1) || quality !== 2) throw Error('manual quality index');
-    tv('status');
+    if (tv('status').ready) throw Error('old video still playable during quality switch');
+    video.currentSrc = 'quality2';
+    if (!tv('status').ready) throw Error('replacement quality ready');
     if (quality !== 2 || changes !== 2) throw Error('preserve manual choice');
     qualities = ['480p','720p','360p','1080p Premium'];
     quality = 0;
@@ -241,6 +281,10 @@ async function checkPlayer() {
     if (!tv('status').paidOnly) throw Error('report paid translation only');
     tracks = [choice];
     tv('pick',0,0);
+    if (tv('status').ready) throw Error('old track cannot satisfy a new selection');
+    video.currentSrc = 'new-track';
+    if (!tv('status').ready) throw Error('new track ready');
+    delete video.currentSrc;
     if (!picked || !tv('play') || video.paused) throw Error('track or play');
     const paused = tv('toggle');
     if (!paused.paused || paused.position !== 3 || paused.duration !== 60) throw Error('pause timeline');
