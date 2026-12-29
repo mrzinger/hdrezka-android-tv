@@ -62,6 +62,8 @@ public class SitePageTest {
     }
 
     @Test public void keepsPlayerCoveredWhenAudioOpensAnotherPage() {
+        // Another test may have left the app's own player selected.
+        device.getTargetContext().getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit();
         String player = "<div id=\"cdnplayer\" style=\"width:640px;height:360px\"></div>";
         site = new Fixture("/title", "<html><body>" + player +
                 "<a class=\"b-translator__item active\">First</a>" +

@@ -25,6 +25,12 @@ public class PlayerActivity extends Activity {
     private View cursor, fullscreen;
     private WebChromeClient.CustomViewCallback close;
     private float density;
+    /** The app's own player while it shows the video, otherwise null. */
+    VideoPlayer video;
+    private TextView playerChoice;
+    private boolean ownPlayer, ownFailed, opening, reopen;
+    private int openGeneration, pagePosition;
+    private long resumeAt;
     private final Runnable hide = () -> cursor.setVisibility(View.INVISIBLE);
 
     @Override public void onCreate(Bundle state) {
@@ -78,6 +84,10 @@ public class PlayerActivity extends Activity {
             @Override public void onPageStarted(WebView view, String link, android.graphics.Bitmap icon) {
                 navigation++;
                 hideDetails();
+                if (opening) reopen = true;
+                closeVideo();
+                ownFailed = false;
+                labelPlayer();
                 pausedMenu = false;
                 ready = false;
                 clearPlaybackOverlay();
@@ -200,8 +210,14 @@ public class PlayerActivity extends Activity {
         }
         bookmark = button(row, "", this::toggleBookmark);
         labelBookmark(Bookmarks.load(this).contains(getIntent().getStringExtra("url")));
+        ownPlayer = settings().getBoolean("own", false);
+        playerChoice = button(row, "", this::togglePlayer);
+        labelPlayer();
         original = button(row, "Страница", () -> {
             hideDetails();
+            reopen = false;
+            resumeAt = 0;
+            closeVideo();
             hidePoster();
             pointer = true;
             panel.setVisibility(View.GONE);
@@ -211,6 +227,117 @@ public class PlayerActivity extends Activity {
         });
         root.addView(panel, -1, -1);
         play.requestFocus();
+    }
+
+    private android.content.SharedPreferences settings() { return getSharedPreferences("player", MODE_PRIVATE); }
+
+    private void labelPlayer() {
+        playerChoice.setText(!ownPlayer ? R.string.player_site
+                : ownFailed ? R.string.player_site_fallback : R.string.player_own);
+    }
+
+    /** Records the active player and its state, then opens the log. */
+    private void showDiagnostics() {
+        String host = getIntent().getStringExtra("host");
+        String name = video != null ? "свой" : "сайта";
+        playback("playback", 0, result -> {
+            if (isDestroyed() || isFinishing()) return;
+            try {
+                JSONObject state = new JSONObject(result);
+                double ahead = Math.max(0, state.optDouble("bufferedUntil", 0) - state.optDouble("position", 0));
+                Diagnostics.add(getString(R.string.player_state, name, state.optInt("width"),
+                        state.optInt("height"), ahead, state.optInt("dropped")));
+            } catch (JSONException ignored) { /* Embedded player or no video. */ }
+            Diagnostics.show(this, host);
+        });
+    }
+
+    private void togglePlayer() {
+        ownPlayer = !ownPlayer;
+        ownFailed = false;
+        reopen = false;
+        settings().edit().putBoolean("own", ownPlayer).apply();
+        labelPlayer();
+        if (video != null) {
+            resumeAt = video.position();
+            closeVideo();
+            showPoster();
+        } else if (pagePosition > 0) resumeAt = pagePosition * 1000L;
+        refreshPanel();
+    }
+
+    private void showPoster() {
+        poster.removeCallbacks(checkFrame);
+        posterDeadline = 0;
+        loading.setVisibility(View.VISIBLE);
+    }
+
+    private void closeVideo() {
+        openGeneration++;
+        opening = false;
+        if (video == null) return;
+        root.removeView(video);
+        video.release();
+        video = null;
+    }
+
+    private void openVideo() {
+        closeVideo();
+        opening = true;
+        findSource(++openGeneration);
+    }
+
+    /** Waits until the page has an address for the selected options, then plays it natively. */
+    private void findSource(int generation) {
+        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('source')", result -> {
+            if (isDestroyed() || generation != openGeneration) return;
+            if (!resumed) {
+                opening = false;
+                return;
+            }
+            JSONObject source;
+            try {
+                source = new JSONObject(result);
+            } catch (JSONException none) {
+                opening = false;
+                if ("\"blocked\"".equals(result)) showPanel(false);
+                else useSitePlayer("нет адреса видео");
+                return;
+            }
+            if (source.optBoolean("pending")) {
+                root.postDelayed(() -> { if (generation == openGeneration) findSource(generation); }, 250);
+                return;
+            }
+            opening = false;
+            Diagnostics.add("Свой плеер · открытие");
+            video = new VideoPlayer(this, source.optString("url"), getIntent().getStringExtra("host"),
+                    web.getSettings().getUserAgentString(), resumeAt, reason -> {
+                // Let the player finish reporting the error before releasing it.
+                root.post(() -> { if (!isDestroyed() && generation == openGeneration) useSitePlayer(reason); });
+            });
+            root.addView(video, root.indexOfChild(web) + 1, new FrameLayout.LayoutParams(-1, -1));
+            if (panel.getVisibility() != View.VISIBLE) buffering.postDelayed(checkBuffering, 500);
+            else refreshPanel();
+        });
+    }
+
+    private void useSitePlayer(String reason) {
+        Diagnostics.add("Свой плеер · " + reason + " · включён плеер сайта");
+        boolean play = video == null || !video.paused();
+        if (video != null && video.position() > 0) resumeAt = video.position();
+        closeVideo();
+        ownFailed = true;
+        labelPlayer();
+        Toast.makeText(this, R.string.player_fallback, Toast.LENGTH_LONG).show();
+        boolean menu = panel.getVisibility() == View.VISIBLE;
+        if (play && ready && !menu) control("play", 0);
+        else refreshPanel();
+    }
+
+    /** Sends a playback command to whichever player shows the video. */
+    private void playback(String command, int value, ValueCallback<String> callback) {
+        if (video != null) callback.onReceiveValue(video.run(command, value));
+        else web.evaluateJavascript("window.rezkaTV && window.rezkaTV('" + command + "'," + value + ")", callback);
     }
 
     private TextView detailText(String value, int size, int color) {
@@ -434,7 +561,7 @@ public class PlayerActivity extends Activity {
 
     private void adjustVolume(int delta) {
         int generation = ++volumeGeneration;
-        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('volume'," + delta + ")", result -> {
+        playback("volume", delta, result -> {
             if (isDestroyed() || !resumed || generation != volumeGeneration) return;
             try {
                 volumeLabel.setText(getString(R.string.volume_level, Integer.parseInt(result)));
@@ -481,7 +608,7 @@ public class PlayerActivity extends Activity {
 
     private void checkBuffering() {
         int generation = overlayGeneration;
-        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('playback')", result -> {
+        playback("playback", 0, result -> {
             if (isDestroyed() || !resumed || generation != overlayGeneration) return;
             boolean waiting = false;
             try {
@@ -526,6 +653,8 @@ public class PlayerActivity extends Activity {
             try {
                 JSONObject state = new JSONObject(result);
                 boolean found = state.getBoolean("ready");
+                pagePosition = state.optInt("position");
+                if (video != null) video.describe(state);
                 String label = state.optString("episodeLabel");
                 panelEpisode.setText(label);
                 panelEpisode.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
@@ -549,6 +678,10 @@ public class PlayerActivity extends Activity {
                         note.setText(scrollingDetails() ? DETAILS_HINT : PLAYBACK_HINT);
                         if (detailsOverlay == null) play.requestFocus();
                     }
+                }
+                if (ready && reopen) {
+                    reopen = false;
+                    openVideo();
                 }
                 if (!ready) note.setText(state.optBoolean("regionBlocked")
                         ? getString(R.string.region_blocked)
@@ -587,11 +720,22 @@ public class PlayerActivity extends Activity {
                             dialog.dismiss();
                             web.evaluateJavascript("window.rezkaTV('pick'," + group + "," + index + ")", picked -> {
                                 if (isDestroyed() || !resumed || pointer) return;
-                                if ("true".equals(picked) && (group == 1 || group == 2)) {
+                                boolean episode = group == 1 || group == 2;
+                                if ("true".equals(picked)) {
+                                    ownFailed = false;
+                                    labelPlayer();
+                                    if (episode) resumeAt = 0;
+                                    if (video != null) {
+                                        // The page now loads another stream. Reopen it once its address appears.
+                                        if (!episode) resumeAt = video.position();
+                                        reopen = episode || !video.paused();
+                                        closeVideo();
+                                        showPoster();
+                                    }
+                                }
+                                if ("true".equals(picked) && episode) {
                                     pausedMenu = false;
-                                    poster.removeCallbacks(checkFrame);
-                                    posterDeadline = 0;
-                                    loading.setVisibility(View.VISIBLE);
+                                    showPoster();
                                     note.setText(PLAYBACK_HINT);
                                     refreshPanel();
                                     return;
@@ -623,9 +767,7 @@ public class PlayerActivity extends Activity {
     /** Hides a page the site opened, such as another audio track, until its player is ready. */
     private void coverPage() {
         exitFullscreen();
-        poster.removeCallbacks(checkFrame);
-        posterDeadline = 0;
-        loading.setVisibility(View.VISIBLE);
+        showPoster();
         if (panel.getVisibility() != View.VISIBLE) showPanel(false);
         else refreshPanel();
         note.setText(LOADING_HINT);
@@ -639,7 +781,7 @@ public class PlayerActivity extends Activity {
     private void checkFrame() {
         if (!resumed || loading.getVisibility() != View.VISIBLE) return;
         int page = navigation;
-        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('hasFrame')", result -> {
+        playback("hasFrame", 0, result -> {
             if (page != navigation || !resumed || isDestroyed() || loading.getVisibility() != View.VISIBLE) return;
             // An embedded player may expose no video element. Leave its controls accessible.
             if (!"false".equals(result) || SystemClock.uptimeMillis() >= posterDeadline) hidePoster();
@@ -662,9 +804,21 @@ public class PlayerActivity extends Activity {
                 poster.postDelayed(checkFrame, 100);
             } else hidePoster();
         }
+        if (opening) return;
+        boolean starts = "play".equals(command) || "toggle".equals(command);
+        if (starts && ownPlayer && !ownFailed && video == null) {
+            openVideo();
+            return;
+        }
         int generation = ++overlayGeneration;
         buffering.removeCallbacks(checkBuffering);
-        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('" + command + "'," + seconds + ")", result -> {
+        // The site's player takes over at the position the app's player reached.
+        int value = seconds;
+        if ("play".equals(command) && video == null) {
+            value = (int) (resumeAt / 1000);
+            resumeAt = 0;
+        }
+        playback(command, value, result -> {
             if (isDestroyed() || !resumed || pointer || generation != overlayGeneration) return;
             if (result != null && result.startsWith("{")) {
                 try {
@@ -738,7 +892,7 @@ public class PlayerActivity extends Activity {
             }
             if (!watching && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
                 if (down) {
-                    View[] buttons = {play, details, choices[0], choices[1], choices[2], choices[3], bookmark, original};
+                    View[] buttons = {play, details, choices[0], choices[1], choices[2], choices[3], bookmark, playerChoice, original};
                     int index = 0;
                     for (int i = 0; i < buttons.length; i++) {
                         if (buttons[i].hasFocus()) index = i;
@@ -776,7 +930,7 @@ public class PlayerActivity extends Activity {
         switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_MENU:
                 if (down && event.getRepeatCount() == 0)
-                    Diagnostics.show(this, getIntent().getStringExtra("host"));
+                    showDiagnostics();
                 break;
             case KeyEvent.KEYCODE_DPAD_LEFT: if (down) move(-step, 0, false); break;
             case KeyEvent.KEYCODE_DPAD_RIGHT: if (down) move(step, 0, false); break;
@@ -804,6 +958,8 @@ public class PlayerActivity extends Activity {
         if (web != null) {
             clearPlaybackOverlay();
             panel.removeCallbacks(poll);
+            if (opening) closeVideo();
+            if (video != null) video.pause();
             web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(v=>v.pause())", null);
             if (posterDeadline != 0) hidePoster();
             web.onPause();
@@ -825,6 +981,7 @@ public class PlayerActivity extends Activity {
         if (web != null) {
             cursor.removeCallbacks(hide);
             exitFullscreen();
+            closeVideo();
             root.removeView(web);
             web.destroy();
         }

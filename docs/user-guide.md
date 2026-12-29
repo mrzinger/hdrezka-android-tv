@@ -27,13 +27,19 @@ The default site is `https://rezka.ag/`. Use **Адрес** to set a trusted HTT
 
 ### Title details and playback
 
-- Open a title with OK. Use Left and Right to select **Смотреть**, **Инфо**, **Озвучка**, **Сезон**, **Серия**, **Качество**, **В закладки** or **Страница**. The app only shows selection menus when it finds matching options on the site.
+- Open a title with OK. Use Left and Right to select **Смотреть**, **Инфо**, **Озвучка**, **Сезон**, **Серия**, **Качество**, **В закладки**, **Плеер** or **Страница**. The app only shows selection menus when it finds matching options on the site.
 - Choose **Инфо** to see all available title details, including ratings and vote counts, release date, countries, directors, genres, quality, translations, age rating, runtime, collections, cast and synopsis. If the player opens a translation without the full table, the app requests the title page from the same site when you open **Инфо**. The listed quality and translations describe the title. Use the playback menus to see what you can select. Details appear over the right side of the title screen. Left and Right still move between controls. When **Инфо** is focused and the details overflow, Up and Down scroll them. Select **Инфо** again or press Back to hide the details.
 - The player prefers free 1080p, then the highest available free resolution. Use **Качество** to change it for the current title. Your selection carries over to other episodes on the same page when available.
 - During playback, OK toggles playback and Left or Right seeks ten seconds. Pausing opens the same controls as Back, with **Пауза** and the timeline visible. Press Left or Right to browse the menu, or press OK on **Продолжить** to resume. During playback, each seek briefly shows the timeline and a fading **−10 sec** or **+10 sec** label on the corresponding side. Back returns to the controls. The current season and episode appear below the title when the site identifies both. Back from the controls closes the title. If the site enters fullscreen, Back exits fullscreen first.
 - A spinner and **Буферизация…** appear while the video waits for more data at startup or during playback. A percentage and bar show how much of the three seconds of video that playback may need has loaded. Short waits often end before 100%. On the timeline, green shows elapsed time and light blue shows how far you can play from the current position before more data is needed.
 - Press Up or Down while playing or paused to adjust the video volume in 5% steps. The level appears briefly on screen. The dedicated volume buttons still control system audio.
 - Some embedded players restrict direct controls and timing. Choose **Страница** to use the original site with a pointer. Move with the arrows, press OK to click, and hold Up or Down at the screen edge to scroll.
+
+### Experimental player
+
+The title screen has a **Плеер** button. **Плеер: сайта** is the default and plays video inside the site's page. **Плеер: свой** plays the same stream in the app's own player. The choice is remembered, and switching keeps your position. **Озвучка**, **Сезон**, **Серия** and **Качество** still come from the site and reopen the video after a change. If the app's player can't open a video, the site's player takes over at the same position, a message says so and the button shows **Плеер: сайта (резервный)**. Changing the episode, audio or quality tries the app's player again. **Диагностика** shows the reason. Opening it with **Menu** during playback also records the active player, the picture's resolution, the seconds buffered ahead and dropped frames.
+
+The app's player doesn't show the site's separate subtitles and doesn't save video to disk yet.
 
 ### Availability
 

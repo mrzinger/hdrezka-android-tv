@@ -4,4 +4,9 @@
     <string name="buffering_progress">Буферизация… %1$d%%</string>
     <string name="region_blocked">Сайт сообщает, что это видео недоступно в вашем регионе. Нажмите «Назад» и выберите другое.</string>
     <string name="volume_level">Громкость %1$d%%</string>
+    <string name="player_own">Плеер: свой</string>
+    <string name="player_site">Плеер: сайта</string>
+    <string name="player_site_fallback">Плеер: сайта (резервный)</string>
+    <string name="player_state">Плеер: %1$s · %2$d×%3$d · буфер %4$.1f с · пропущено кадров: %5$d</string>
+    <string name="player_fallback">Свой плеер не смог открыть видео. Включён плеер сайта.</string>
 </resources>

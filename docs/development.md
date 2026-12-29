@@ -39,7 +39,7 @@ The Android TV workflow in GitHub Actions also builds a **RezkaTV-debug** artifa
 
 Run `sh tests/run.sh` with Node.js available. The fixture tests exercise catalog parsing and player setup without contacting the site.
 
-Run `sh tests/playback.sh` with ffmpeg and one test device or emulator connected. It plays a generated clip in the player, then checks the picture, pause, resume and ten-second seek with remote keys. Gradle uninstalls the debug app afterwards, which clears its settings. The **Android TV** workflow runs this test on an Android 13 emulator.
+Run `sh tests/playback.sh` with ffmpeg and one test device or emulator connected. It plays generated clips in the site's player and the app's own, then checks the picture, pause, resume, ten-second seek, episode change and fallback with remote keys. Gradle uninstalls the debug app afterwards, which clears its settings. The **Android TV** workflow runs this test on an Android 13 emulator.
 
 On an Android TV device, check focus visibility across rows, search with the TV keyboard, open a free title, select an episode, play in fullscreen and return with Back. Test a failed address and recovery through **Адрес**. If the site layout changes, update the selectors in `app/src/main/assets/`.
 
