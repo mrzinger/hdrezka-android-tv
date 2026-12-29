@@ -129,7 +129,7 @@ public class PlaybackTest {
         serveAssets();
         // Like the site, the page replaces the address some time after the choice.
         open(true, "https://fixture.invalid/film.m3u8",
-                "<ul class=\"b-simple_episodes__list active\"><li class=\"active\">1 серия</li><li id=\"next\">2 серия</li></ul>" +
+                "<div id=\"simple-episodes-tabs\"><ul class=\"b-simple_episodes__list active\"><li class=\"active\">1 серия</li><li id=\"next\">2 серия</li></ul></div>" +
                 "<script>document.getElementById('next').onclick=e=>{document.querySelector('li').className='';" +
                 "e.target.className='active';setTimeout(()=>{document.querySelector('video').src=" +
                 "'https://fixture.invalid/episode.m3u8'},1500)}</script>");
@@ -149,8 +149,10 @@ public class PlaybackTest {
     }
 
     @Test public void sitePlayerTakesOverWhenOwnPlayerFails() throws Exception {
-        VideoPlayer.testSource = () -> new AssetDataSource(device.getContext());
-        // The page can play this address, but the app's player has no such asset.
+        // The page can play this address, but the app's player gets nothing from it.
+        DataSource.Factory assets = () -> new AssetDataSource(device.getContext());
+        VideoPlayer.testSource = new ResolvingDataSource.Factory(assets, spec ->
+                spec.withUri(android.net.Uri.parse("asset:///missing")));
         open(true, "https://fixture.invalid/clip.mp4", "");
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         await("site playback", 40, () -> own().length() == 0 && playing(1));
@@ -225,8 +227,10 @@ public class PlaybackTest {
 
     private boolean showing(String text) {
         boolean[] found = {false};
-        device.runOnMainSync(() -> found[0] =
-                find(player.getWindow().getDecorView(), TextView.class, text) != null);
+        device.runOnMainSync(() -> {
+            TextView match = find(player.getWindow().getDecorView(), TextView.class, text);
+            found[0] = match != null && match.isShown();
+        });
         return found[0];
     }
 
