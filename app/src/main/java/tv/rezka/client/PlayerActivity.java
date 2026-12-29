@@ -13,6 +13,8 @@ import android.widget.*;
 public class PlayerActivity extends Activity {
     private static final String PLAYBACK_HINT = "OK — пауза    ← → — 10 секунд    ↑ ↓ — громкость    Назад — меню";
     private static final String LOADING_HINT = "Загрузка плеера…";
+    private static final String PAUSED_HINT = "OK — выбрать    ← → — меню    ↑ ↓ — громкость";
+    private static final String DETAILS_HINT = "↑ ↓ — листать    ← → — меню    OK или Назад — скрыть";
     private WebView web;
     private LinearLayout loading;
     private TextView episodeLabel, panelEpisode;
@@ -74,6 +76,7 @@ public class PlayerActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView view, String link, android.graphics.Bitmap icon) {
+                hideDetails();
                 pausedMenu = false;
                 clearPlaybackOverlay();
                 if (posterDeadline != 0) hidePoster();
@@ -114,7 +117,10 @@ public class PlayerActivity extends Activity {
     private final String[] groups = {"Озвучка", "Сезон", "Серия", "Качество"};
     private final TextView[] choices = new TextView[groups.length];
     private LinearLayout panel;
-    private TextView play, note, bookmark, original, seekLabel, volumeLabel;
+    private TextView play, details, note, bookmark, original, seekLabel, volumeLabel;
+    private LinearLayout detailsOverlay;
+    private ScrollView detailsScroll;
+    private GradientDrawable panelShade;
     private Timeline panelTimeline, playbackTimeline;
     private LinearLayout buffering;
     private TextView bufferingLabel;
@@ -148,6 +154,7 @@ public class PlayerActivity extends Activity {
             background.setColor(focus ? 0xff57e4bd : 0xff273349);
             t.setBackground(background);
             t.setTextColor(focus ? 0xff101622 : Color.WHITE);
+            if (t == details) updateDetailsHint();
         };
         t.setOnFocusChangeListener(highlight);
         highlight.onFocusChange(t, false);
@@ -162,8 +169,9 @@ public class PlayerActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.BOTTOM);
         panel.setPadding(dp(36), 0, dp(36), dp(28));
-        panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x22000000, 0x66000000, 0xff090e19}));
+        panelShade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x22000000, 0x66000000, 0xff090e19});
+        panel.setBackground(panelShade);
         TextView title = text(getIntent().getStringExtra("title"), 27);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         panel.addView(title, -1, dp(42));
@@ -177,8 +185,12 @@ public class PlayerActivity extends Activity {
         note.setTextColor(0xffccd7e9);
         panel.addView(note, -1, dp(38));
         LinearLayout row = new LinearLayout(this);
-        panel.addView(row, -1, -2);
+        HorizontalScrollView controls = new HorizontalScrollView(this);
+        controls.setHorizontalScrollBarEnabled(false);
+        controls.addView(row, -2, -2);
+        panel.addView(controls, -1, -2);
         play = button(row, "▶ Смотреть", () -> control("play", 0));
+        details = button(row, "Инфо", this::toggleDetails);
         for (int i = 0; i < groups.length; i++) {
             final int group = i;
             choices[i] = button(row, groups[i], () -> choose(group));
@@ -187,6 +199,7 @@ public class PlayerActivity extends Activity {
         bookmark = button(row, "", this::toggleBookmark);
         labelBookmark(Bookmarks.load(this).contains(getIntent().getStringExtra("url")));
         original = button(row, "Страница", () -> {
+            hideDetails();
             hidePoster();
             pointer = true;
             panel.setVisibility(View.GONE);
@@ -196,6 +209,129 @@ public class PlayerActivity extends Activity {
         });
         root.addView(panel, -1, -1);
         play.requestFocus();
+    }
+
+    private TextView detailText(String value, int size, int color) {
+        TextView label = text(value, size);
+        label.setSingleLine(false);
+        label.setEllipsize(null);
+        label.setTextColor(color);
+        label.setShadowLayer(dp(4), 0, dp(1), Color.BLACK);
+        label.setPadding(0, 0, 0, dp(8));
+        return label;
+    }
+
+    private boolean scrollingDetails() {
+        return detailsScroll != null && details.hasFocus() &&
+                (detailsScroll.canScrollVertically(-1) || detailsScroll.canScrollVertically(1));
+    }
+
+    private void updateDetailsHint() {
+        if (scrollingDetails() && ready) note.setText(DETAILS_HINT);
+        else if (DETAILS_HINT.contentEquals(note.getText())) note.setText(pausedMenu ? PAUSED_HINT : PLAYBACK_HINT);
+    }
+
+    private void hideDetails() {
+        if (detailsOverlay == null) return;
+        panel.removeView(detailsOverlay);
+        panel.setBackground(panelShade);
+        detailsOverlay = null;
+        detailsScroll = null;
+        updateDetailsHint();
+    }
+
+    private void toggleDetails() {
+        if (detailsOverlay != null) {
+            hideDetails();
+            return;
+        }
+        // Share the title panel so the poster, timeline and focused control stay in place.
+        detailsOverlay = new LinearLayout(this);
+        detailsOverlay.setOrientation(LinearLayout.VERTICAL);
+        detailsOverlay.setPadding(0, dp(36), 0, dp(12));
+        LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(panel.getWidth() * 40 / 100, 0, 1);
+        bounds.gravity = Gravity.RIGHT;
+        panel.addView(detailsOverlay, 0, bounds);
+        GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0x00090e19, 0x00090e19, 0x00090e19, 0x99090e19, 0xaa090e19, 0xaa090e19});
+        panel.setBackground(new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{panelShade, shade}));
+
+        TextView heading = detailText("ИНФОРМАЦИЯ", 14, 0xff57e4bd);
+        heading.setLetterSpacing(0.12f);
+        detailsOverlay.addView(heading);
+        ScrollView scroll = new ScrollView(this);
+        detailsScroll = scroll;
+        scroll.setFocusable(false);
+        scroll.setScrollbarFadingEnabled(false);
+        detailsOverlay.addView(scroll, -1, -1);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0, 0, dp(8), 0);
+        scroll.addView(body, -1, -2);
+        body.addView(detailText("Загрузка…", 17, Color.WHITE));
+        body.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            boolean overflow = body.getHeight() > scroll.getHeight();
+            heading.setText(overflow ? "ИНФОРМАЦИЯ   ↑ ↓" : "ИНФОРМАЦИЯ");
+            updateDetailsHint();
+        });
+        readDetails(scroll, body, 40);
+    }
+
+    private void readDetails(ScrollView scroll, LinearLayout body, int retries) {
+        if (detailsScroll != scroll || !resumed || isDestroyed() || isFinishing()) return;
+        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('details')", result -> {
+            if (detailsScroll != scroll || !resumed || isDestroyed() || isFinishing()) return;
+            JSONObject data = null;
+            try {
+                if (result != null) data = new JSONObject(result);
+            } catch (JSONException ignored) { /* Script not installed yet. */ }
+            if (retries > 0 && (data == null || data.optBoolean("pending"))) {
+                scroll.postDelayed(() -> readDetails(scroll, body, retries - 1), 250);
+                return;
+            }
+            body.removeAllViews();
+            String info = getIntent().getStringExtra("info");
+            String original = data == null ? "" : data.optString("original");
+            JSONArray lines = data == null ? null : data.optJSONArray("lines");
+            if (info != null && info.matches("[0-9]{4}.*")) {
+                String year = " (" + info.substring(0, 4) + ")";
+                if (original.endsWith(year)) original = original.substring(0, original.length() - year.length());
+            }
+            if (original.equals(getIntent().getStringExtra("title"))) original = "";
+            if (!original.isEmpty()) {
+                TextView subtitle = detailText(original, 22, Color.WHITE);
+                subtitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                body.addView(subtitle);
+            }
+            if (info != null && !info.trim().isEmpty())
+                body.addView(detailText(info.replace(", ", "  ·  ").replace(" - ...", "–…"), 17, Color.WHITE));
+            else if (original.isEmpty() && (lines == null || lines.length() == 0))
+                body.addView(detailText("Сведения пока недоступны.", 17, Color.WHITE));
+            if (lines == null || lines.length() == 0) return;
+            View divider = new View(this);
+            divider.setBackgroundColor(0x33ffffff);
+            body.addView(divider, -1, dp(1));
+            for (int i = 0; i < lines.length(); i++) {
+                String line = lines.optString(i);
+                int split = line.indexOf(':');
+                if (split < 1) continue;
+                String value = line.substring(split + 1).trim();
+                LinearLayout row = new LinearLayout(this);
+                row.setPadding(0, dp(8), 0, 0);
+                TextView label = detailText(line.substring(0, split), 16, 0xffb7c8de);
+                TextView content = detailText(value, 17, Color.WHITE);
+                if (value.length() > 60) {
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.addView(label, -1, -2);
+                    row.addView(content, -1, -2);
+                } else {
+                    row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+                    row.addView(content, new LinearLayout.LayoutParams(0, -2, 2));
+                }
+                body.addView(row);
+            }
+        });
     }
 
     private void toggleBookmark() {
@@ -370,7 +506,7 @@ public class PlayerActivity extends Activity {
         panel.setVisibility(View.VISIBLE);
         panel.bringToFront();
         volumeLabel.bringToFront();
-        note.setText(paused ? "OK — выбрать    ← → — меню    ↑ ↓ — громкость" : PLAYBACK_HINT);
+        note.setText(paused ? PAUSED_HINT : PLAYBACK_HINT);
         play.requestFocus();
         refreshPanel();
     }
@@ -407,8 +543,8 @@ public class PlayerActivity extends Activity {
                 if (found != ready) {
                     ready = found;
                     if (ready) {
-                        note.setText(PLAYBACK_HINT);
-                        play.requestFocus();
+                        note.setText(scrollingDetails() ? DETAILS_HINT : PLAYBACK_HINT);
+                        if (detailsOverlay == null) play.requestFocus();
                     }
                 }
                 if (!ready) note.setText(state.optBoolean("regionBlocked")
@@ -498,6 +634,7 @@ public class PlayerActivity extends Activity {
 
     private void control(String command, int seconds) {
         if (!ready) { original.requestFocus(); return; }
+        hideDetails();
         panel.setVisibility(View.GONE);
         if (loading.getVisibility() == View.VISIBLE && posterDeadline == 0) {
             boolean hasArtwork = poster.getDrawable() != null || episodeLabel.getVisibility() == View.VISIBLE;
@@ -572,13 +709,17 @@ public class PlayerActivity extends Activity {
         int key = event.getKeyCode();
         if (!pointer && key != KeyEvent.KEYCODE_MENU) {
             boolean watching = panel.getVisibility() != View.VISIBLE;
+            if ((key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) && scrollingDetails()) {
+                if (down) detailsScroll.smoothScrollBy(0, key == KeyEvent.KEYCODE_DPAD_UP ? -dp(80) : dp(80));
+                return true;
+            }
             if ((watching || pausedMenu) && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN)) {
                 if (down) adjustVolume(key == KeyEvent.KEYCODE_DPAD_UP ? 5 : -5);
                 return true;
             }
             if (!watching && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
                 if (down) {
-                    View[] buttons = {play, choices[0], choices[1], choices[2], choices[3], bookmark, original};
+                    View[] buttons = {play, details, choices[0], choices[1], choices[2], choices[3], bookmark, original};
                     int index = 0;
                     for (int i = 0; i < buttons.length; i++) {
                         if (buttons[i].hasFocus()) index = i;
@@ -633,12 +774,14 @@ public class PlayerActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (fullscreen != null) exitFullscreen();
+        else if (detailsOverlay != null) hideDetails();
         else if (panel != null && panel.getVisibility() != View.VISIBLE) showPanel(false);
         else super.onBackPressed();
     }
 
     @Override protected void onPause() {
         resumed = false;
+        hideDetails();
         if (web != null) {
             clearPlaybackOverlay();
             panel.removeCallbacks(poll);

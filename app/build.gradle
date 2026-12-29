@@ -2,6 +2,17 @@ plugins {
     id 'com.android.application' version '8.7.3'
 }
 
+// Keep the display ID reproducible even in source archives without Git metadata.
+def digest = java.security.MessageDigest.getInstance('SHA-256')
+def inputsForId = files('build.gradle', fileTree('src/main')).files.sort { relativePath(it) }
+inputsForId.each { source ->
+    digest.update(relativePath(source).getBytes('UTF-8'))
+    digest.update((byte) 0)
+    digest.update(source.bytes)
+    digest.update((byte) 0)
+}
+def sourceId = digest.digest().encodeHex().toString().take(8)
+
 android {
     namespace 'tv.rezka.client'
     compileSdk 35
@@ -12,8 +23,9 @@ android {
         applicationId 'tv.rezka.client'
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName '1.2.1'
+        buildConfigField "String", "SOURCE_ID", "\"$sourceId\""
+        versionCode 8
+        versionName '1.3.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 }

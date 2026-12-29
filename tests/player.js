@@ -37,6 +37,7 @@ window.CDNPlayer = {
         changes++;
     }
 };
+var infoRows = [];
 var document = {
     addEventListener: function () {},
     documentElement: {classList: {toggle: function (name, value) {mode = value;}}},
@@ -44,6 +45,8 @@ var document = {
     head: { appendChild: function () {} },
     querySelector: function (sel) { return sel === 'video' ? video : null; },
     querySelectorAll: function (sel) {
+        if (sel === 'tr > :first-child, dt, div > :first-child, li > :first-child')
+            return infoRows.map(r => Object.assign(r.cells[0], {nextElementSibling: r.cells[1]}));
         if (sel.includes('#simple-seasons-tabs')) return seasons;
         if (sel.includes('#simple-episodes-tabs')) return episodes;
         if (sel === '.b-translator__item') return tracks;
@@ -51,7 +54,7 @@ var document = {
         return [];
     }
 };
-function checkPlayer() {
+async function checkPlayer() {
     const tv = window.rezkaTV;
     // Loading the script already asked the site to switch, so replay a slow switch from the paid track.
     const activate = choice.click;
@@ -67,6 +70,79 @@ function checkPlayer() {
     qualities = ['1080p Premium'];
     if (tv('status').ready || tv('status').paidOnly) throw Error('old paid qualities while loading');
     qualities = loaded;
+    const row = (...values) => ({cells: values.map(textContent => ({textContent, querySelectorAll: () => []}))});
+    infoRows = [
+        row('Год выхода:', ' 2024 '),
+        row('Режиссер:', 'Анна\n  Примерова'),
+        row('Рейтинги:', 'IMDb: 8.1 КП: 7.5'),
+        row('Жанр:', ' '), row('Нет данных'), row('Реклама:', 'Пропустить')
+    ];
+    if (tv('details').lines.join('\n') !== 'Год выхода: 2024\nРежиссер: Анна Примерова\nРейтинги: IMDb: 8.1 КП: 7.5')
+        throw Error('title details');
+    infoRows = [row('Рейтинги:', 'IMDb: 8.1КП: 7.5')];
+    infoRows[0].cells[1].querySelectorAll = sel => sel === '.b-post__info_rates'
+        ? [{textContent: 'IMDb: 8.1'}, {textContent: 'КП: 7.5'}] : [];
+    if (tv('details').lines[0] !== 'Рейтинги: IMDb: 8.1\nКП: 7.5') throw Error('separate ratings');
+    infoRows = [];
+    const select = document.querySelector;
+    document.querySelector = s => s === '.b-post__origtitle' ? {textContent:' Sample (2024) '} : select(s);
+    if (tv('details').original !== 'Sample (2024)') throw Error('original title and year');
+    document.querySelector = select;
+    if (tv('details').lines.length || !video.paused || !mode) throw Error('empty details or playback changed');
+    const cast = 'Актёр, '.repeat(85) + 'Актриса и другие';
+    const fields = [
+        ['Рейтинги', 'IMDb: 7.3 (1 245)\nКинопоиск: 7.1 (321)'],
+        ['Слоган', 'Пример: начало'], ['Дата выхода', '3 марта 2024 года'],
+        ['Страна', 'Италия, Испания'], ['Режиссер', 'Анна Примерова'],
+        ['Жанр', 'Драма, Комедия'], ['В качестве', '720p'], ['В переводе', 'Студия А, Студия Б'],
+        ['Возраст', '12+'], ['Время', '95 мин.'], ['Из серии', 'Фильмы о путешествиях']
+    ];
+    const table = {rows: fields.map(([name, value]) => row(name + ':', value))};
+    table.rows[0].cells[1].querySelectorAll = () => fields[0][1].split('\n').map(textContent => ({textContent}));
+    table.rows.push(row('В ролях актеры: ' + cast), row('Бюджет:', ' '));
+    const expected = fields.map(pair => pair.join(': ')).concat('В ролях актеры: ' + cast,
+        'Рейтинг сайта: 8.12 (173)', 'Описание: История путешествия.');
+    const full = {
+        querySelector(sel) {
+            if (sel === '.b-post__info') return table;
+            if (sel === '.b-post__origtitle') return {textContent:'Sample'};
+            if (sel === '.b-post__description_text') return {textContent:'История путешествия.'};
+            if (sel === '.b-post__rating_table [itemprop="average"]') return {textContent:'8.12'};
+            if (sel === '.b-post__rating_table [itemprop="votes"]') return {textContent:'173'};
+            return null;
+        }
+    };
+    document.querySelector = full.querySelector;
+    if (JSON.stringify(tv('details').lines) !== JSON.stringify(expected)) throw Error('complete title table');
+    document.querySelector = select;
+    document.location = new URL('https://tv.example/films/drama/42-sample/7-audio.html');
+    const requests = [];
+    window.fetch = async (url, options) => {
+        requests.push({url, options});
+        return {ok: true, text: async () => 'synthetic title'};
+    };
+    const create = document.createElement;
+    document.createElement = tag => tag === 'template' ? {content:full} : create(tag);
+    if (!tv('details').pending || !tv('details').pending) throw Error('wait for full title');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const fetched = tv('details');
+    if (fetched.pending || fetched.original !== 'Sample' || JSON.stringify(fetched.lines) !== JSON.stringify(expected))
+        throw Error('translation page details');
+    if (requests.length !== 1 || requests[0].url !== 'https://tv.example/films/drama/42-sample.html' ||
+        requests[0].options.mode !== 'same-origin' || requests[0].options.redirect !== 'error')
+        throw Error('single same-site details request');
+    document.location = new URL('https://tv.example/series/drama/77-other/8-track.html');
+    document.querySelector = s => s === 'meta[property="og:duration"]' ? {content:'3120'} : select(s);
+    window.fetch = async () => ({ok:false});
+    if (!tv('details').pending) throw Error('new title must not use previous metadata');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const fallback = tv('details');
+    if (fallback.pending || fallback.original || fallback.lines.join() !== 'Время: 52 мин.')
+        throw Error('translation page fallback after HTTP error');
+    document.querySelector = select;
+    document.createElement = create;
+    delete window.fetch;
+    delete document.location;
     if (!mode || !tv('status').ready || tv('list',0).length !== 1) throw Error('TV mode or paid filtering');
     if (!picked) throw Error('switch away from paid default');
     if (tv('status').episodeLabel) throw Error('film should not have an episode label');

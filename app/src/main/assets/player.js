@@ -215,7 +215,91 @@
             if (!prepare()) event.target.pause();
         }
     }, true);
+    function readDetails(doc) {
+        const lines = [];
+        const clean = node => node ? node.textContent.replace(/\s+/g, ' ').trim() : '';
+        const value = selector => clean(doc.querySelector(selector));
+        function add(label, text) {
+            if (label && text && lines.length < 60) lines.push(label + ': ' + text.slice(0, 10000));
+        }
+        function pair(label, cell) {
+            const scores = /^рейтинг/i.test(label) ? cell.querySelectorAll('.b-post__info_rates') : [];
+            add(label, scores.length ? Array.from(scores, clean).join('\n') : clean(cell));
+        }
+        const table = doc.querySelector('.b-post__info');
+        if (table && table.rows) {
+            // The cast spans both columns. Other rows have separate label and value cells.
+            for (const row of table.rows) {
+                const cells = row.cells;
+                if (cells.length >= 2) pair(clean(cells[0]).replace(/\s*:$/, ''), cells[1]);
+                else if (cells.length === 1) {
+                    const text = clean(cells[0]);
+                    const split = text.indexOf(':');
+                    if (split > 0) add(text.slice(0, split).trim(), text.slice(split + 1).trim());
+                }
+            }
+        } else {
+            // Only recognize known labels outside the site's dedicated metadata table.
+            const field = /^(год( выхода| выпуска)?|дата выхода|режисс[её]ры?|рейтинги?|стран[аы]|жанры?|время|длительность|продолжительность|в ролях( акт[её]ры)?|возраст|в качестве|в переводе|из серии|слоган|бюджет)$/i;
+            for (const node of doc.querySelectorAll('tr > :first-child, dt, div > :first-child, li > :first-child')) {
+                const cell = node.nextElementSibling;
+                if (!cell || node.childElementCount > 1 || node.textContent.length > 40) continue;
+                const label = clean(node).replace(/\s*:$/, '');
+                if (field.test(label)) pair(label, cell);
+            }
+            const duration = doc.querySelector('meta[property="og:duration"]');
+            const seconds = duration && Number(duration.content);
+            if (seconds > 0 && Number.isFinite(seconds) && !lines.some(line => /^(время|длительность|продолжительность):/i.test(line)))
+                add('Время', Math.round(seconds / 60) + ' мин.');
+        }
+        const rating = value('.b-post__rating_table [itemprop="average"]');
+        const votes = value('.b-post__rating_table [itemprop="votes"]');
+        if (rating) add('Рейтинг сайта', rating + (votes ? ' (' + votes + ')' : ''));
+        add('Описание', value('.b-post__description_text'));
+        return {original: value('.b-post__origtitle').slice(0, 200), lines};
+    }
+
+    // Translation pages omit the info table. Read the corresponding title once, without
+    // navigating the player or executing any scripts from the downloaded document.
+    let fullDetails = null;
+    async function loadDetails(url, result) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await window.fetch(url, {
+                mode: 'same-origin', redirect: 'error', signal: controller.signal
+            });
+            if (!response.ok) return;
+            const template = document.createElement('template');
+            template.innerHTML = await response.text();
+            if (!template.content.querySelector('.b-post__info')) return;
+            const data = readDetails(template.content);
+            if (data.original) result.original = data.original;
+            if (data.lines.length) result.lines = data.lines;
+        } catch (_) {
+            // Keep the translation page details on network errors.
+        } finally {
+            clearTimeout(timeout);
+            result.pending = false;
+        }
+    }
+
+    function details() {
+        const location = document.location;
+        const match = location && location.pathname.match(/^(\/[^/]+\/[^/]+\/\d+-[^/]+)\/\d+-[^/]+\.html$/);
+        if (!match || document.querySelector('.b-post__info') || typeof AbortController === 'undefined')
+            return readDetails(document);
+        if (!fullDetails || fullDetails.path !== match[1]) {
+            const result = readDetails(document);
+            result.pending = true;
+            fullDetails = {path: match[1], result};
+            loadDetails(location.origin + match[1] + '.html', result);
+        }
+        return fullDetails.result;
+    }
+
     window.rezkaTV = function (action, group, index) {
+        if (action === 'details') return details();
         const box = stage();
         if (action === 'volume') {
             const video = selectVideo(box);

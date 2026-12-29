@@ -88,7 +88,7 @@ final class Diagnostics {
         scroll.addView(log);
         AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle("Диагностика · " + origin)
-                .setMessage("Rezka TV " + BuildConfig.VERSION_NAME + "  ·  Android " + Build.VERSION.RELEASE
+                .setMessage("Rezka TV " + BuildLabel.text() + "  ·  Android " + Build.VERSION.RELEASE
                         + "  ·  WebView " + version + "\n↑ ↓ — прокрутка     ← → — выбор кнопки")
                 .setView(scroll)
                 .setPositiveButton("Закрыть", null)

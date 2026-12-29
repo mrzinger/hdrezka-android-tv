@@ -83,7 +83,8 @@ public class MainActivity extends Activity {
         t.setPadding(dp(12), 0, dp(12), 0);
         t.setOnFocusChangeListener((v, focus) -> {
             surface(v, focus);
-            showHint();
+            if (focus) showHint();
+            else hint.setVisibility(View.GONE);
         });
         t.setOnKeyListener((v, code, event) -> code == KeyEvent.KEYCODE_DPAD_RIGHT
                 && event.getAction() == KeyEvent.ACTION_DOWN && returnToPosters());
@@ -211,7 +212,7 @@ public class MainActivity extends Activity {
         status = label("", 15, 0xffb3c1d6);
         status.setPadding(dp(36), 0, dp(14), 0);
         header.addView(status, new LinearLayout.LayoutParams(0, -1, 1));
-        header.addView(label("v" + BuildConfig.VERSION_NAME, 13, 0xffb3c1d6));
+        header.addView(label("v" + BuildLabel.text(), 13, 0xffb3c1d6));
         updater = new AppUpdater(this);
         toggle = action("Развернуть", R.drawable.menu_expand, () -> {
             wide = !wide;
