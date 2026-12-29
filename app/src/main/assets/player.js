@@ -168,6 +168,9 @@
     if (typeof PerformanceObserver === 'function') {
         new PerformanceObserver(list => list.getEntries().forEach(entry => {
             if (!/^https:[^?#]*\.m3u8([?#]|$)/i.test(entry.name)) return;
+            // A direct <video> request can precede a scripted blob for the same episode.
+            // Direct sources use video.src. Only script requests can supply the blob.
+            if (entry.initiatorType !== 'xmlhttprequest' && entry.initiatorType !== 'fetch') return;
             playlists.push({url: entry.name, time: entry.startTime});
             if (playlists.length > 50) playlists.shift();
         })).observe({type: 'resource', buffered: true});

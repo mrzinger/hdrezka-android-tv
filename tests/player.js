@@ -346,9 +346,9 @@ async function checkPlayer() {
     window.fetch = async url => ({ok: true, text: async () => '#EXTM3U\n#EXTINF:' + (lengths[url] - 6) +
         ',\na.ts\n#EXTINF:6.0,\nb.ts\n'});
     const settle = () => new Promise(resolve => setTimeout(resolve, 0));
-    const manifest = (name, seconds) => {
+    const manifest = (name, seconds, initiatorType = 'xmlhttprequest') => {
         lengths[name] = seconds;
-        observed({getEntries: () => [{name, startTime: now}]});
+        observed({getEntries: () => [{name, initiatorType, startTime: now}]});
     };
     const resolve = async () => { tv('source'); await settle(); return tv('source'); };
     qualities = ['720p', '1080p'];
@@ -363,6 +363,9 @@ async function checkPlayer() {
     manifest('https://cdn.example/seg-1.ts', 60);
     manifest('http://cdn.example/plain.m3u8', 60);
     if (!(await resolve()).pending) throw Error('ignore segments and insecure playlists');
+    // The site tried a direct HLS video before attaching the selected scripted blob.
+    manifest('https://cdn.example/direct.m3u8', 60, 'video');
+    if (!(await resolve()).pending) throw Error('direct video is not the blob playlist');
     manifest('https://cdn.example/720.mp4:hls:manifest.m3u8', 60);
     if ((await resolve()).url !== 'https://cdn.example/720.mp4:hls:manifest.m3u8') throw Error('scripted playlist');
     // Unrelated requests arrive before the site has switched to the next episode.
@@ -378,7 +381,7 @@ async function checkPlayer() {
     if (!(await resolve()).pending) throw Error('wait for the new video to load');
     video.duration = 45;
     if (!(await resolve()).pending) throw Error('unrelated playlists after the episode changes');
-    manifest('https://cdn.example/episode-2.m3u8', 45.4);
+    manifest('https://cdn.example/episode-2.m3u8', 45.4, 'fetch');
     if ((await resolve()).url !== 'https://cdn.example/episode-2.m3u8') throw Error('playlist of the new episode');
     manifest('https://cdn.example/other.m3u8', 45);
     if (tv('source').url !== 'https://cdn.example/episode-2.m3u8') throw Error('keep the address of the same video');
