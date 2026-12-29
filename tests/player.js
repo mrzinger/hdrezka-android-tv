@@ -68,6 +68,15 @@ async function checkPlayer() {
         if (state.ready || !state.blocked || state.paidOnly) throw Error('switching to a free track is not paid only');
     }
     choice.click = activate;
+    const media = document.querySelector;
+    document.querySelector = sel => sel === '#cdnplayer' ? {matches: () => false, querySelectorAll: () => [],
+        querySelector: () => null, classList: {add() {}, remove() {}}, innerText: ''} : null;
+    picked = true;
+    document.readyState = 'interactive';
+    if (tv('status', null, null, true).ready) throw Error('own player opened before the page made its player');
+    document.readyState = 'complete';
+    if (!tv('status', null, null, true).ready) throw Error('own player without a page video');
+    document.querySelector = media;
     picked = true;
     const loaded = qualities;
     qualities = ['1080p Premium'];

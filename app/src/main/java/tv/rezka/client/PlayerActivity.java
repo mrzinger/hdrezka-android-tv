@@ -94,9 +94,16 @@ public class PlayerActivity extends Activity {
                 super.onPageStarted(view, link, icon);
                 if (!pointer) coverPage();
             }
+            @Override void onPageReadable(WebView view) { install(view); }
+
             @Override public void onPageFinished(WebView view, String link) {
                 super.onPageFinished(view, link);
-                if (host.equals(Site.origin(link))) view.evaluateJavascript(script, ignored -> {
+                if (host.equals(Site.origin(link))) install(view);
+            }
+
+            /** The script ignores a second run in the same document. */
+            private void install(WebView view) {
+                view.evaluateJavascript(script, ignored -> {
                     if (isDestroyed()) return;
                     if (pointer) web.evaluateJavascript("window.rezkaTV && window.rezkaTV('page')", null);
                     else refreshPanel();
@@ -142,7 +149,7 @@ public class PlayerActivity extends Activity {
     private HorizontalScrollView controls;
     private JSONArray episodeChoices, restoreEpisode;
     private JSONObject restorePlayback;
-    private long loadingSince;
+    private long loadingSince, loadStarted, playStarted;
     private boolean pointer, ready, resumed, pausedMenu;
     private final Runnable poll = this::refreshPanel;
 
@@ -668,6 +675,8 @@ public class PlayerActivity extends Activity {
 
     private void beginLoading() {
         panel.removeCallbacks(poll);
+        // A choice can open another page. Its load time starts with the choice.
+        if (ready || loadStarted == 0) loadStarted = SystemClock.uptimeMillis();
         ready = false;
         pausedMenu = false;
         loadingSince = SystemClock.uptimeMillis();
@@ -731,6 +740,8 @@ public class PlayerActivity extends Activity {
                         pausedMenu || (elapsed > 0 && elapsed < duration) ? "Продолжить" : "Смотреть");
                 if (!ready) {
                     ready = true;
+                    Diagnostics.add("Плеер готов через "
+                            + Diagnostics.seconds(SystemClock.uptimeMillis() - loadStarted));
                     for (View button : new View[]{play, details, bookmark, playerChoice}) button.setVisibility(View.VISIBLE);
                     controls.setVisibility(View.VISIBLE);
                     showHint(scrollingDetails() ? DETAILS_HINT : PLAYBACK_HINT);
@@ -855,6 +866,8 @@ public class PlayerActivity extends Activity {
         int page = navigation;
         playback("hasFrame", 0, result -> {
             if (page != navigation || !resumed || isDestroyed() || loading.getVisibility() != View.VISIBLE) return;
+            if ("true".equals(result)) Diagnostics.add("Первый кадр через "
+                    + Diagnostics.seconds(SystemClock.uptimeMillis() - playStarted));
             // An embedded player may expose no video element. Leave its controls accessible.
             if (!"false".equals(result) || SystemClock.uptimeMillis() >= posterDeadline) hidePoster();
             else poster.postDelayed(checkFrame, 100);
@@ -878,6 +891,7 @@ public class PlayerActivity extends Activity {
         }
         if (opening) return;
         boolean starts = "play".equals(command) || "toggle".equals(command);
+        if (starts) playStarted = SystemClock.uptimeMillis();
         if (starts && ownPlayer && !ownFailed && video == null) {
             openVideo();
             return;

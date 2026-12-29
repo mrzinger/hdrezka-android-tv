@@ -48,7 +48,7 @@ public class SitePageTest {
         launch(new Intent(device.getTargetContext(), MainActivity.class));
         site = new Fixture("/", "<html><body>Anubis<script>" +
                 "setTimeout(() => location.replace('/home'), 5000)</script></body></html>",
-                "/home", SITE + "<div class=\"b-content__inline_item\"><div class=\"b-content__inline_item-link\">" +
+                "/home", SITE + "<script src=\"/slow.js\"></script><div class=\"b-content__inline_item\"><div class=\"b-content__inline_item-link\">" +
                 "<a href=\"/films/1.html\">Sample</a></div></div></body></html>");
         device.runOnMainSync(() -> {
             find(TextView.class, view -> "Обновить".contentEquals(String.valueOf(view.getContentDescription())))
@@ -103,6 +103,40 @@ public class SitePageTest {
         awaitCovered("player controls", () -> site.finished && note("OK — пауза"));
     }
 
+    @Test public void showsCatalogBeforeImagesFinish() {
+        preferences().edit().putString("host", HOST).commit();
+        launch(new Intent(device.getTargetContext(), MainActivity.class));
+        site = new Fixture("/none", "", "/home", SITE + "<div class=\"b-content__inline_item\"><div class=\"b-content__inline_item-link\">" +
+                "<a href=\"/films/1.html\">Sample</a></div></div></body></html>");
+        device.runOnMainSync(() -> {
+            find(TextView.class, view -> "Обновить".contentEquals(String.valueOf(view.getContentDescription())))
+                    .performClick();
+            WebView web = find(WebView.class, view -> true);
+            site.attach(web);
+            // Hold the page open even though the app skips its images.
+            web.getSettings().setBlockNetworkImage(false);
+            web.loadUrl(HOST + "/home");
+        });
+        await("catalog", 30, () -> shown(GridView.class, view -> ((GridView) view).getCount() == 1));
+        assertFalse("The catalog waited for the image. " + site.events, site.finished);
+    }
+
+    @Test public void preparesPlayerBeforeImagesFinish() {
+        device.getTargetContext().getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("own", true).commit();
+        site = new Fixture("/none", "", "/home", SITE + "<div id='cdnplayer'><video preload='none' src='https://fixture.invalid/film.m3u8'>" +
+                "</video></div></body></html>");
+        launch(new Intent(device.getTargetContext(), PlayerActivity.class).putExtra("title", "Sample")
+                .putExtra("host", HOST).putExtra("url", HOST + "/title"));
+        device.runOnMainSync(() -> {
+            WebView web = find(WebView.class, view -> true);
+            site.attach(web);
+            web.loadUrl(HOST + "/home");
+        });
+        await("player controls", 30, () -> note("OK — пауза"));
+        assertFalse("The player waited for the image. " + site.events, site.finished);
+        device.getTargetContext().getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit();
+    }
+
     private void launch(Intent intent) {
         device.setInTouchMode(false);
         screen = device.startActivitySync(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -141,8 +175,8 @@ public class SitePageTest {
             log("request " + path);
             if (first.equals(path)) return html(firstHtml);
             if (second.equals(path)) return html(secondHtml);
-            if (!"/slow".equals(path)) return null;
-            return new WebResourceResponse("image/png", null, new InputStream() {
+            if (!path.startsWith("/slow")) return null;
+            return new WebResourceResponse(path.endsWith(".js") ? "text/javascript" : "image/png", null, new InputStream() {
                 @Override public int read() {
                     SystemClock.sleep(6000);
                     return -1;

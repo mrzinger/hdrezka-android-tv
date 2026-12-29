@@ -12,7 +12,7 @@ for clip in film:60 episode:30; do
         -hls_playlist_type vod -hls_segment_filename "$assets/${clip%:*}-%02d.ts" "$assets/${clip%:*}.m3u8"
 done
 adb logcat -c || true
-gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=tv.rezka.client.LoadTimingTest && result=0 || result=$?
+gradle :app:connectedDebugAndroidTest && result=0 || result=$?
 adb logcat -d -v raw -s LoadTiming:I | grep -v '^-' | sed 's/^/::notice::/'
 gradle :app:installDebug -q
 for i in 1 2 3 4; do
