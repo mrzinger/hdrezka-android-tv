@@ -2,6 +2,7 @@ package tv.rezka.client;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -30,10 +31,11 @@ public class MainActivity extends Activity {
     private WebView browser;
     private SearchDialog search;
     private GridView grid;
-    private TextView status, more, refresh, saved;
+    private TextView status, more, refresh, saved, toggle, hint, section;
     private Bookmarks bookmarks;
     private JSONArray items = new JSONArray();
-    private LinearLayout bar;
+    private LinearLayout menu;
+    private boolean wide;
     private SharedPreferences prefs;
     private int generation;
     private FrameLayout content;
@@ -60,10 +62,6 @@ public class MainActivity extends Activity {
         v.setBackground(bg);
     }
 
-    private TextView action(String name, Runnable run) {
-        return action(bar, name, run);
-    }
-
     private TextView action(LinearLayout parent, String name, Runnable run) {
         TextView t = label(name, 15, Color.WHITE);
         t.setFocusable(true);
@@ -75,6 +73,96 @@ public class MainActivity extends Activity {
         lp.leftMargin = dp(7);
         parent.addView(t, lp);
         return t;
+    }
+
+    /** Adds a menu button. Its name shows in the long menu, or beside the icon while focused in the short one. */
+    private TextView action(String name, int icon, Runnable run) {
+        TextView t = action(menu, "", run);
+        t.setContentDescription(name);
+        t.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0);
+        t.setPadding(dp(12), 0, dp(12), 0);
+        t.setOnFocusChangeListener((v, focus) -> {
+            surface(v, focus);
+            showHint();
+        });
+        t.setOnKeyListener((v, code, event) -> code == KeyEvent.KEYCODE_DPAD_RIGHT
+                && event.getAction() == KeyEvent.ACTION_DOWN && returnToPosters());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(40));
+        lp.bottomMargin = dp(3);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    /** Focuses the poster the viewer left. A plain focus search would select the one nearest the button. */
+    private boolean returnToPosters() {
+        return grid.getVisibility() == View.VISIBLE && grid.getCount() > 0 && grid.requestFocus();
+    }
+
+    /** Opens the menu at the current section, or at Далее from the last row, to save key presses. */
+    private boolean openMenu() {
+        int position = grid.getSelectedItemPosition(), columns = grid.getNumColumns();
+        if (position < 0 || position % columns != 0) return false;
+        boolean lastRow = position + columns >= grid.getCount();
+        TextView target = lastRow && more.getVisibility() == View.VISIBLE ? more : section;
+        return target != null && target.requestFocus();
+    }
+
+    private void divider() {
+        View line = new View(this);
+        line.setBackgroundColor(0xff33415a);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(1));
+        lp.setMargins(dp(4), dp(2), dp(4), dp(5));
+        menu.addView(line, lp);
+    }
+
+    private void resizeMenu() {
+        toggle.setContentDescription(wide ? "Свернуть" : "Развернуть");
+        toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                wide ? R.drawable.menu_collapse : R.drawable.menu_expand, 0, 0, 0);
+        for (int i = 0; i < menu.getChildCount(); i++) {
+            if (!(menu.getChildAt(i) instanceof TextView)) continue;
+            TextView t = (TextView) menu.getChildAt(i);
+            t.setText(wide ? t.getContentDescription() : "");
+            t.setCompoundDrawablePadding(wide ? dp(12) : 0);
+        }
+        menu.getLayoutParams().width = dp(wide ? 172 : 48);
+        menu.requestLayout();
+        // Changing the columns resets the grid, so restore the selected poster.
+        int position = grid.getSelectedItemPosition();
+        View poster = grid.getSelectedView();
+        int top = poster == null ? 0 : poster.getTop();
+        grid.setNumColumns(wide ? 4 : 5);
+        if (position >= 0) grid.setSelectionFromTop(position, top);
+        showHint();
+    }
+
+    private void showHint() {
+        View focused = menu.getFocusedChild();
+        hint.setVisibility(wide || focused == null ? View.GONE : View.VISIBLE);
+        if (focused == null) return;
+        hint.setText(focused.getContentDescription());
+        // Buttons move when Далее appears, so wait for the layout before reading the position.
+        hint.post(() -> hint.setTranslationY(menu.getTop() + focused.getTop() + dp(3)));
+    }
+
+    /** Colors the button of the section on screen. */
+    private void markSection() {
+        String path = current.startsWith(host) ? current.substring(host.length()) : current;
+        String name = path.equals("/") || path.startsWith("/page/") ? "Главная"
+                : path.startsWith("/films/") ? "Фильмы"
+                : path.startsWith("/series/") ? "Сериалы"
+                : path.startsWith("/search/") ? "Поиск"
+                : path.equals(BOOKMARKS) ? "Закладки" : "";
+        section = null;
+        for (int i = 0; i < menu.getChildCount(); i++) {
+            if (!(menu.getChildAt(i) instanceof TextView)) continue;
+            TextView t = (TextView) menu.getChildAt(i);
+            boolean marked = name.contentEquals(t.getContentDescription());
+            if (marked) section = t;
+            int color = marked ? MINT : Color.WHITE;
+            t.setTextColor(color);
+            t.setCompoundDrawableTintList(ColorStateList.valueOf(color));
+        }
     }
 
     @Override public void onCreate(Bundle state) {
@@ -90,36 +178,60 @@ public class MainActivity extends Activity {
         host = prefs.getString("host", "https://rezka.ag");
         parser = Site.script(this, "catalog");
         bookmarks = Bookmarks.load(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(DARK);
-        root.setPadding(dp(36), dp(23), dp(36), dp(18));
         setContentView(root);
-        bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(bar, -1, -2);
+        LinearLayout screen = new LinearLayout(this);
+        screen.setPadding(dp(36), dp(23), dp(36), dp(18));
+        root.addView(screen, -1, -1);
+        LinearLayout catalog = new LinearLayout(this);
+        catalog.setOrientation(LinearLayout.VERTICAL);
+        menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams side = new LinearLayout.LayoutParams(dp(48), -1);
+        side.rightMargin = dp(14);
+        screen.addView(menu, side);
+        screen.addView(catalog, new LinearLayout.LayoutParams(0, -1, 1));
+        hint = label("", 15, DARK);
+        hint.setTypeface(Typeface.DEFAULT_BOLD);
+        hint.setPadding(dp(12), 0, dp(12), 0);
+        GradientDrawable bubble = new GradientDrawable();
+        bubble.setColor(MINT);
+        bubble.setCornerRadius(dp(7));
+        hint.setBackground(bubble);
+        FrameLayout.LayoutParams beside = new FrameLayout.LayoutParams(-2, dp(34), Gravity.TOP | Gravity.START);
+        beside.leftMargin = dp(36 + 48 + 8);
+        root.addView(hint, beside);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        catalog.addView(header, -1, dp(43));
         TextView logo = label("REZKA  TV", 21, MINT);
         logo.setTypeface(Typeface.DEFAULT_BOLD);
-        bar.addView(logo, new LinearLayout.LayoutParams(0, -2, 1));
-        action("Главная", () -> start("/"));
-        action("Фильмы", () -> start("/films/"));
-        action("Сериалы", () -> start("/series/"));
-        action("Поиск", () -> { search = new SearchDialog(); search.show(); });
-        saved = action("Закладки", () -> { pages.clear(); load(new Place(BOOKMARKS)); });
-        refresh = action("Обновить", () -> load(grid.getAdapter() == null ? place : new Place(current)));
-        action("Адрес", this::promptAddress);
-        more = action("Далее →", () -> { pages.push(place); load(new Place(next)); });
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(row, -1, dp(52));
+        header.addView(logo);
         status = label("", 15, 0xffb3c1d6);
-        row.addView(status, new LinearLayout.LayoutParams(0, -1, 1));
-        row.addView(label("v" + BuildConfig.VERSION_NAME, 13, 0xffb3c1d6));
+        status.setPadding(dp(36), 0, dp(14), 0);
+        header.addView(status, new LinearLayout.LayoutParams(0, -1, 1));
+        header.addView(label("v" + BuildConfig.VERSION_NAME, 13, 0xffb3c1d6));
         updater = new AppUpdater(this);
-        action(row, "Проверить обновления", () -> updater.check(true));
-        action(row, "Диагностика", () -> Diagnostics.show(this, host));
+        toggle = action("Развернуть", R.drawable.menu_expand, () -> {
+            wide = !wide;
+            prefs.edit().putBoolean("wideMenu", wide).apply();
+            resizeMenu();
+        });
+        divider();
+        action("Главная", R.drawable.menu_home, () -> start("/"));
+        action("Фильмы", R.drawable.menu_movie, () -> start("/films/"));
+        action("Сериалы", R.drawable.menu_tv, () -> start("/series/"));
+        action("Поиск", R.drawable.menu_search, () -> { search = new SearchDialog(); search.show(); });
+        saved = action("Закладки", R.drawable.menu_bookmark, () -> { pages.clear(); load(new Place(BOOKMARKS)); });
+        refresh = action("Обновить", R.drawable.menu_refresh,
+                () -> load(grid.getAdapter() == null ? place : new Place(current)));
+        more = action("Далее", R.drawable.menu_next, () -> { pages.push(place); load(new Place(next)); });
+        divider();
+        action("Адрес", R.drawable.menu_address, this::promptAddress);
+        action("Обновления", R.drawable.menu_update, () -> updater.check(true));
+        action("Диагностика", R.drawable.menu_diagnostics, () -> Diagnostics.show(this, host));
         grid = new GridView(this);
-        grid.setNumColumns(5);
         grid.setHorizontalSpacing(dp(14));
         grid.setVerticalSpacing(dp(14));
         grid.setSelector(android.R.color.transparent);
@@ -127,6 +239,8 @@ public class MainActivity extends Activity {
             place.keep(position, view.getTop(), items);
             openTitle(items.optJSONObject(position));
         });
+        grid.setOnKeyListener((v, code, event) -> code == KeyEvent.KEYCODE_DPAD_LEFT
+                && event.getAction() == KeyEvent.ACTION_DOWN && openMenu());
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
             toggleBookmark(items.optJSONObject(position));
             return true;
@@ -134,14 +248,16 @@ public class MainActivity extends Activity {
         grid.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 // The view is missing until the grid lays out a new page.
-                if (view != null) place.moved(position, view.getTop(), grid.getNumColumns(), items);
+                if (view != null) place.keep(position, view.getTop(), items);
             }
 
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
         content = new FrameLayout(this);
         content.addView(grid);
-        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        catalog.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        wide = prefs.getBoolean("wideMenu", false);
+        resizeMenu();
         start("/");
         if (state == null && !BuildConfig.DEBUG) updater.check(false);
     }
@@ -400,6 +516,7 @@ public class MainActivity extends Activity {
             disposeBrowser();
             place = target;
             current = url;
+            markSection();
             more.setVisibility(View.GONE);
             downloads.getQueue().clear();
             showBookmarks(0);
@@ -412,6 +529,7 @@ public class MainActivity extends Activity {
         disposeBrowser();
         place = target;
         current = url;
+        markSection();
         refresh.requestFocus();
         more.setVisibility(View.GONE);
         grid.setAdapter(null);

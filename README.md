@@ -26,6 +26,7 @@ Captured on an Android TV 14 emulator. Titles and available playback options dep
 
 ## Using the remote
 
+- The menu runs down the left side of the catalog. Press Left from the first poster in any row to open it at the current section, or at **Далее** from the last row. Press Right to return to that poster. The short menu shows icons and names the selected one. Choose the double arrow at the top to show or hide all the names. The app remembers your choice.
 - Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link. Back returns to the previous page at the poster you left.
 - In **Поиск**, pause after typing at least two characters to see up to five title suggestions from the site. Each suggestion shows a thumbnail, original title, year and rating when available. Press Back to hide the keyboard, then Down and OK to open a suggestion. Choose **Все результаты** or use the keyboard’s search key for the full list. Back closes the search dialog.
 - Hold OK on a poster to add or remove a bookmark. A star marks saved titles. **Закладки** lists them, newest first. On the title screen, choose **В закладки** to save the title or **В закладках** to remove it.
@@ -52,7 +53,7 @@ Bookmarks stay on the TV and are not synced with a site account. They open on th
 
 ## Diagnosing a failed page load
 
-Select **Диагностика** below the catalog toolbar or press **Menu** in the catalog or player. Up and Down scroll the newest-first log. Left and Right select a button. Press Back to close the panel.
+Select **Диагностика** in the catalog menu or press **Menu** in the catalog or player. Up and Down scroll the newest-first log. Left and Right select a button. Press Back to close the panel.
 
 The panel shows the app, Android and WebView versions and the last 60 events with elapsed times. It tracks main-page navigation, blocked redirects, HTTP errors, certificate failures, WebView errors, site verification and catalog counts. A finished page load can still be an error page. The log stays in memory and excludes URL paths, search terms and cookies. **Очистить** clears it.
 
