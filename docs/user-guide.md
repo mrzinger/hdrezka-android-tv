@@ -37,7 +37,7 @@ The default site is `https://rezka.ag/`. Use **Адрес** to set a trusted HTT
 
 ### Availability
 
-The client skips catalog cards marked premium and hides recognized paid controls on the title page. If the selected translation requires a subscription, the app tries the first free translation. While that switch loads, the title screen shows **Загрузка плеера…**. When only paid choices remain for about five seconds, it says that no subscription-free option is available and playback stays blocked. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site. If the site says a video is unavailable in your region, the title screen shows that explanation instead of starting playback.
+The client skips catalog cards marked premium and hides recognized paid controls on the title page. If the selected translation requires a subscription, the app tries the first free translation. While that switch loads, the title screen shows **Загрузка плеера…**. It does the same when choosing another audio track opens a new page on the site. When only paid choices remain for about five seconds, it says that no subscription-free option is available and playback stays blocked. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site. If the site says a video is unavailable in your region, the title screen shows that explanation instead of starting playback.
 
 ## Playback and storage
 
@@ -57,6 +57,6 @@ Select **Диагностика** in the catalog menu or press **Menu** in the c
 
 The panel shows the app, Android and WebView versions and the last 60 events with elapsed times. It tracks main-page navigation, blocked redirects, HTTP errors, certificate failures, WebView errors, site verification and catalog counts. A finished page load can still be an error page. The log stays in memory and excludes URL paths, search terms and cookies. **Очистить** clears it.
 
-Choose **Проверить DNS** to ask Android to resolve the configured host. The result shows the number of addresses found. A successful lookup does not guarantee that WebView can reach the site. If you see **Anubis**, the app displays the site's own verification or denial page. Press Back to return to the catalog controls.
+Choose **Проверить DNS** to ask Android to resolve the configured host. The result shows the number of addresses found. A successful lookup does not guarantee that WebView can reach the site. If you see **Anubis**, the app displays the site's own verification or denial page. After verification, the catalog controls return while the requested page loads. Press Back to return to the catalog controls.
 
 The catalog and **Диагностика** show the version and an eight-character build ID. Changes to `app/src/main` or `app/build.gradle` automatically change the ID on the next build. Debug builds also show `debug`.
