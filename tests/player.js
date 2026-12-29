@@ -40,9 +40,9 @@ window.CDNPlayer = {
         changes++;
     }
 };
-var infoRows = [];
+var infoRows = [], listeners = {};
 var document = {
-    addEventListener: function () {},
+    addEventListener: function (name, callback) { listeners[name] = callback; },
     documentElement: {classList: {toggle: function (name, value) {mode = value;}}},
     createElement: function () { return {}; },
     head: { appendChild: function () {} },
@@ -344,6 +344,130 @@ async function checkPlayer() {
     video.readyState = 4;
     video.currentTime = 0;
     if (tv('play', 25).position !== 25 || video.paused) throw Error('continue in the site player');
+    // A position given before the video has loaded applies once it does, but not to a short advertisement.
+    const box2 = {
+        innerText: '', matches: () => false, contains: node => node === video, querySelector: () => null,
+        querySelectorAll: () => [video], classList: {add() {}, remove() {}}
+    };
+    document.querySelector = sel => sel === '#player' ? box2 : null;
+    document.documentElement.classList.contains = () => true;
+    video.querySelectorAll = () => [];
+    video.parentElement = null;
+    Object.assign(video, {src: 'late', readyState: 0, currentTime: 0, duration: NaN, paused: true});
+    tv('play', 25);
+    if (video.currentTime !== 0 || tv('progress').position !== 25) throw Error('pending position');
+    Object.assign(video, {readyState: 4, duration: 15});
+    listeners.playing({target: video});
+    if (video.currentTime !== 0) throw Error('advertisement must start from the beginning');
+    video.duration = 60;
+    listeners.loadedmetadata({target: video});
+    if (video.currentTime !== 25) throw Error('continue when loaded');
+    video.currentTime = 0;
+    listeners.playing({target: video});
+    if (video.currentTime !== 25) throw Error('continue when the site starts from zero');
+    video.currentTime = 5;
+    listeners.playing({target: video});
+    if (video.currentTime !== 5) throw Error('continue only once');
+    // Another audio track continues at the same position.
+    tracks = [choice, Object.assign({}, choice, {textContent: 'Track C', classList: {add() {}, remove() {}, contains: () => false}})];
+    video.currentTime = 30;
+    tv('pick', 0, 1);
+    listeners.playing({target: video});
+    if (video.currentTime !== 30) throw Error('position is for the next track');
+    Object.assign(video, {src: 'track-c', currentTime: 0});
+    listeners.loadedmetadata({target: video});
+    if (video.currentTime !== 30) throw Error('keep the position in another track');
+    listeners.playing({target: video});
+    document.querySelector = query;
     tv('page');
     if (mode || !centered) throw Error('pointer fallback');
+    checkRestore();
+}
+// Returns to saved options on a page that loads episodes a while after each choice.
+function checkRestore() {
+    const option = (label, dataset, active) => ({
+        textContent: label, dataset, active,
+        matches: () => false, closest: () => null, querySelector: () => null, click() { this.pick(); },
+        classList: {add() {}, remove() {}, contains(name) { return name === 'active' && this.owner.active; }}
+    });
+    let site;
+    function build(saved, late) {
+        const make = (label, dataset, active, pick) => {
+            const item = option(label, dataset, active);
+            item.classList.owner = item;
+            item.pick = pick;
+            return item;
+        };
+        const mark = (list, item) => list.forEach(other => { other.active = other === item; });
+        site = {clicks: [], pending: null};
+        const load = (season, episode) => {
+            seasons = [1, 2].map(n => make(n + ' сезон', {tab_id: String(n)}, n === season, function () {
+                site.clicks.push('s' + n);
+                mark(seasons, this);
+                list(n, 1);
+                video.src = 'season-' + n;
+            }));
+            list(season, episode);
+        };
+        const list = (season, active) => {
+            episodes = [1, 2, 3].map(n => make(n + ' серия', {season_id: String(season), episode_id: String(n)},
+                n === active, function () {
+                    site.clicks.push('e' + n);
+                    mark(episodes, this);
+                    video.src = 'video-' + season + '-' + n;
+                }));
+        };
+        // Two tracks share a name and differ only in their attributes.
+        tracks = ['10', '20'].map((id, i) => make('Дубляж', {translator_id: id, director: '0'}, i === 0, function () {
+            site.clicks.push('a' + id);
+            mark(tracks, this);
+            site.pending = {at: now + late, run() { load(1, 1); video.src = 'track-' + id; }};
+        }));
+        load(1, 1);
+        Object.assign(video, {src: 'first', currentTime: 0, paused: true});
+        qualities = [];
+        delete window.rezkaTV;
+        window.rezkaRestore = saved;
+        install();
+    }
+    function run(seconds) {
+        for (let t = 0; t < seconds * 1000; t += 250, now += 250) {
+            if (site.pending && now >= site.pending.at) {
+                const run = site.pending.run;
+                site.pending = null;
+                run();
+            }
+            if (!window.rezkaTV('status').restoring) return true;
+        }
+        return false;
+    }
+    build(['20///0', '2', '3/2'], 3000);
+    const first = window.rezkaTV('status');
+    if (first.ready || !first.blocked || !first.restoring || window.rezkaTV('play') !== 'blocked')
+        throw Error('wait while restoring');
+    if (!run(20)) throw Error('restore must finish');
+    if (window.rezkaTV('status').keys.join() !== '20///0,2,3/2' || video.src !== 'video-2-3' ||
+        site.clicks.join() !== 'a20,s2,e3') throw Error('restore audio, season and episode: ' + site.clicks);
+    if (!window.rezkaTV('status').ready) throw Error('ready after restoring');
+
+    build(['10///0', '1', '1/1'], 0);
+    if (window.rezkaTV('status').restoring || site.clicks.length) throw Error('saved options already selected');
+
+    build(['99///0', '7', '3/7'], 0);
+    if (!run(60) || site.clicks.length) throw Error('keep the site selection when saved options are gone');
+
+    build(['20///0', '2', '3/2'], 3000);
+    if (window.rezkaTV('pick', 0, 0) !== '10///0' || window.rezkaTV('status').restoring)
+        throw Error('a choice by the viewer stops restoring');
+
+    build(null, 0);
+    if (window.rezkaTV('status').restoring) throw Error('nothing saved');
+    window.rezkaTV('pick', 2, 1);
+    video.src = 'video-1-2';
+    video.currentTime = 8;
+    const state = window.rezkaTV('progress');
+    if (state.position !== 8 || state.duration !== 60 || state.keys.join() !== '10///0,1,2/1') throw Error('progress');
+    window.rezkaTV('pick', 2, 2);
+    video.src = 'video-1-2';
+    if (window.rezkaTV('progress').position !== 0) throw Error('the previous episode is not progress in the new one');
 }
