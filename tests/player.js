@@ -1,6 +1,8 @@
 var window = {};
 var now = 1000;
 Date.now = () => now;
+var observed;
+var PerformanceObserver = function (callback) { observed = callback; this.observe = function () {}; };
 var mode = false, picked = false, centered = false;
 var video = {
     volume: 1, muted: false, paused: true, src: 'movie', currentTime: 3, duration: 60,
@@ -269,6 +271,40 @@ async function checkPlayer() {
     const live = tv('pause');
     if (!live.paused || live.duration !== 0) throw Error('pause without duration');
     if (tv('seek', -10) !== false) throw Error('unknown duration');
+    video.duration = 60;
+    // The app's own player reads the address the site's player uses.
+    const manifest = name => observed({getEntries: () => [{name}]});
+    qualities = ['720p', '1080p'];
+    quality = 1;
+    video.src = 'https://cdn.example/a.mp4';
+    video.paused = false;
+    if (tv('source').url !== video.src || !video.paused) throw Error('direct address and paused page');
+    tv('pick', 3, 0);
+    if (!tv('source').pending) throw Error('wait for the new quality');
+    video.src = 'blob:https://tv.example/1';
+    if (!tv('source').pending) throw Error('wait for the scripted playlist');
+    manifest('https://cdn.example/seg-1.ts');
+    manifest('http://cdn.example/plain.m3u8');
+    if (!tv('source').pending) throw Error('ignore segments and insecure playlists');
+    manifest('https://cdn.example/720.mp4:hls:manifest.m3u8');
+    if (tv('source').url !== 'https://cdn.example/720.mp4:hls:manifest.m3u8') throw Error('scripted playlist');
+    tv('pick', 3, 1);
+    if (!tv('source').pending) throw Error('do not reuse the previous playlist');
+    now += 10000;
+    if (tv('source') !== null) throw Error('give up on a missing address');
+    qualities = ['1080p Premium'];
+    if (tv('source') !== 'blocked') throw Error('no address for paid only');
+    qualities = [];
+    video.src = 'data:video/mp4;base64,AA';
+    if (!tv('source').pending) throw Error('wait for an address to appear');
+    now += 10000;
+    if (tv('source') !== null) throw Error('unsupported address');
+    document.querySelector = () => null;
+    if (tv('source') !== null) throw Error('no address in an embedded player');
+    document.querySelector = query;
+    video.readyState = 4;
+    video.currentTime = 0;
+    if (tv('play', 25).position !== 25 || video.paused) throw Error('continue in the site player');
     tv('page');
     if (mode || !centered) throw Error('pointer fallback');
 }

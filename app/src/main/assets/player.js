@@ -107,6 +107,43 @@
         if (match) return Number(match[1]);
         return /4k/i.test(item.label) ? 2160 : 0;
     }
+    // The app can play the stream itself. It reads the address the site's player uses for the
+    // current free options: a direct one on the video element, or a playlist requested by script.
+    let appPlays = false, playlist = '', requests = 0, waiting = null;
+    const SOURCE_TIMEOUT = 10000;
+    if (typeof PerformanceObserver === 'function') {
+        new PerformanceObserver(list => list.getEntries().forEach(entry => {
+            if (!/^https:[^?#]*\.m3u8([?#]|$)/i.test(entry.name)) return;
+            playlist = entry.name;
+            requests++;
+        })).observe({type: 'resource', buffered: true});
+    }
+    function address(video) {
+        const direct = video && (video.src || video.currentSrc) || '';
+        if (/^https:/i.test(direct)) return direct;
+        return /^blob:/i.test(direct) ? playlist : '';
+    }
+    // The site replaces the address some time after an option changes.
+    function expectSource() {
+        const video = selectVideo(stage());
+        waiting = {requests, address: address(video), until: Date.now() + SOURCE_TIMEOUT};
+    }
+    function source(video) {
+        if (!prepare()) return 'blocked';
+        if (!video) return null;
+        const url = address(video);
+        const scripted = /^blob:/i.test(video.src || '');
+        if (!url && !waiting) expectSource();
+        if (waiting && (!url || (scripted ? requests === waiting.requests : url === waiting.address))) {
+            if (Date.now() < waiting.until) return {pending: true};
+            waiting = null;
+            return null;
+        }
+        waiting = null;
+        appPlays = true;
+        if (!video.paused) video.pause();
+        return {url};
+    }
     let preferred, lastChoice;
     const switching = [];
     // The site can briefly keep the paid translation's qualities after a free one is selected.
@@ -135,6 +172,7 @@
                 // A translation change can asynchronously replace seasons, episodes and qualities.
                 if (switching[group] !== available[0].node) {
                     switching[group] = available[0].node;
+                    expectSource();
                     available[0].pick();
                 }
                 return 'switching';
@@ -157,6 +195,7 @@
         if (!target || target.active) lastChoice = null;
         else if (lastChoice !== change) {
             try {
+                expectSource();
                 target.pick();
                 lastChoice = change;
             } catch (_) { /* Retry on the next check. */ }
@@ -212,7 +251,7 @@
         if (document.documentElement.classList.contains('tv-mode') && box &&
             box.contains(event.target) && event.target.matches('video')) {
             displayVideo(event.target);
-            if (!prepare()) event.target.pause();
+            if (!prepare() || appPlays) event.target.pause();
         }
     }, true);
     function readDetails(doc) {
@@ -323,6 +362,7 @@
         if (box) box.classList.add('tv-stage');
         document.documentElement.classList.toggle('tv-mode', action !== 'page');
         if (action === 'page') {
+            appPlays = false;
             displayVideo(null);
             if (box) box.scrollIntoView({block:'center'});
             return;
@@ -332,6 +372,7 @@
         if (action === 'pick') {
             const item = options(group)[index];
             if (item) {
+                if (!item.active) expectSource();
                 try { item.pick(); } catch (_) { return false; }
                 if (group === QUALITY) preferred = item.label;
                 lastChoice = null;
@@ -339,6 +380,7 @@
             return !!item;
         }
         const video = selectVideo(box);
+        if (action === 'source') return source(video);
         if (video && !video.paused) displayVideo(video);
         if (picture && !picture.isConnected) displayVideo(null);
         const blocked = (action === 'status' || action === 'play' ||
@@ -365,6 +407,12 @@
         } else if (action === 'pause' || (action === 'toggle' && !video.paused)) {
             video.pause();
         } else if (video.currentSrc || video.src) {
+            // Continue from where the app's own player stopped.
+            if (group > 0) {
+                if (video.readyState >= 1) video.currentTime = group;
+                else video.addEventListener('loadedmetadata', () => { video.currentTime = group; }, {once: true});
+            }
+            appPlays = false;
             video.play().catch(() => {});
         } else return false;
         return playback(video);

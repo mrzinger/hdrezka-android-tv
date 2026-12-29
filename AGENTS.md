@@ -18,6 +18,7 @@ Java sources live in `app/src/main/java/tv/rezka/client/`. The scripts in `app/s
 | --- | --- | --- |
 | Catalog, search, pagination | `MainActivity.java`, `catalog.js` | `load` opens the page, `readCatalog` reads the script result, and `Cards` fills the native grid. |
 | Title screen and remote | `PlayerActivity.java`, `player.js` | `dispatchKeyEvent` routes keys by mode. `control`, `choose` and `refreshPanel` call `window.rezkaTV`. |
+| Own player (experimental) | `VideoPlayer.java`, `player.js` | `openVideo` polls `rezkaTV('source')` for the address the site's player uses, then `VideoPlayer` answers the same playback commands. `useSitePlayer` is the fallback. |
 | Bookmarks | `Bookmarks.java` | Both activities load, toggle and save the same list. Entries are keyed by URL path so they follow the configured site. |
 | WebView and networking | `Site.java` | `origin` validates the site. `browser` sets WebView options. `Client` handles navigation and errors for both activities. |
 | In-app diagnostics | `Diagnostics.java` | Open **Диагностика** or press Menu. Keep the event history bounded and in memory. |
@@ -27,7 +28,7 @@ Java sources live in `app/src/main/java/tv/rezka/client/`. The scripts in `app/s
 ### Keep Java and JavaScript in sync
 
 - `catalog(document, origin)` returns `{items, count, next, gate?}`. Each item has `title`, `href`, `info` and `image`. `count` is the number of cards before filtering. The optional gate values are `checking`, `denied` and `error`.
-- `window.rezkaTV(action, group, index)` handles `status`, `list`, `pick`, `play`, `pause`, `toggle`, `seek` and `page`. Group indices 0, 1 and 2 mean audio, season and episode. For `seek`, the second argument is a signed offset in seconds.
+- `window.rezkaTV(action, group, index)` handles `status`, `list`, `pick`, `play`, `pause`, `toggle`, `seek`, `source` and `page`. `source` returns `{url}`, `{pending}`, `'blocked'` or null, and only for a free selected option. `play` takes an optional start position in seconds. Group indices 0, 1 and 2 mean audio, season and episode. For `seek`, the second argument is a signed offset in seconds.
 - When changing a selector or return value, update the script, its Java consumer and the matching fixture in `tests/` together. Keep the scripts compatible with WebView. Use fixed command names and safely encode values passed to JavaScript.
 - Keep WebView calls and view changes on the UI thread. Run blocking network and file work off that thread. Ignore stale callbacks after navigation and cancel polling when the activity pauses or the view is destroyed.
 
