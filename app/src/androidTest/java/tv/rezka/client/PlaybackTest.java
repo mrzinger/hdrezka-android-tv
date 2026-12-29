@@ -96,8 +96,9 @@ public class PlaybackTest {
         return new JSONObject(state[0]);
     }
 
-    private boolean ownPlaying(double after) throws Exception {
-        JSONObject state = own();
+    private boolean ownPlaying(double after) throws Exception { return ownPlaying(own(), after); }
+
+    private static boolean ownPlaying(JSONObject state, double after) throws Exception {
         return state.optBoolean("hasFrame") && state.optBoolean("playing") && state.getDouble("position") > after;
     }
 
@@ -144,7 +145,11 @@ public class PlaybackTest {
         SystemClock.sleep(1500);
         press(KeyEvent.KEYCODE_DPAD_DOWN);
         press(KeyEvent.KEYCODE_DPAD_CENTER);
-        await("second episode", 30, () -> ownPlaying(0.5) && own().getDouble("duration") < 40);
+        // Read one snapshot, because the first episode can close between two reads.
+        await("second episode", 30, () -> {
+            JSONObject state = own();
+            return ownPlaying(state, 0.5) && state.getDouble("duration") < 40;
+        });
         assertTrue("Started from the beginning", own().getDouble("position") < 15);
     }
 
