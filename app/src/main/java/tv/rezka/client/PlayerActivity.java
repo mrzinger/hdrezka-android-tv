@@ -32,10 +32,10 @@ public class PlayerActivity extends Activity {
     private int openGeneration, pagePosition;
     private long resumeAt;
     private static final int SAVE_MILLIS = 5000;
-    /** The latest progress in this title, or null before the first playback. */
+    /** The latest place in this title, or null before the first playback. */
     private Progress progress;
-    /** Whether the page has returned to the saved options, and whether the viewer has started playback on it. */
-    private boolean restored, started;
+    /** Whether to return to the saved place, and whether the viewer has started playback since. */
+    private boolean restoreSaved, started;
     private final Runnable save = this::saveRegularly;
     private final Runnable hide = () -> cursor.setVisibility(View.INVISIBLE);
 
@@ -48,6 +48,7 @@ public class PlayerActivity extends Activity {
             return;
         }
         progress = Progress.load(this, url);
+        restoreSaved = progress != null;
         density = getResources().getDisplayMetrics().density;
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -94,11 +95,9 @@ public class PlayerActivity extends Activity {
                 if (opening) reopen = true;
                 closeVideo();
                 ownFailed = false;
-                restored = started = false;
-                resumeAt = 0;
                 labelPlayer();
                 pausedMenu = false;
-                ready = false;
+                beginLoading();
                 clearPlaybackOverlay();
                 super.onPageStarted(view, link, icon);
                 if (!pointer) coverPage();
@@ -113,7 +112,7 @@ public class PlayerActivity extends Activity {
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
-                if (request.isForMainFrame()) note.setText(Diagnostics.error(error.getErrorCode(), error.getDescription()));
+                if (request.isForMainFrame()) unavailable(Diagnostics.error(error.getErrorCode(), error.getDescription()));
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -148,6 +147,10 @@ public class PlayerActivity extends Activity {
     private ProgressBar bufferingProgress;
     private final Runnable checkBuffering = this::checkBuffering;
     private int overlayGeneration, volumeGeneration, navigation;
+    private HorizontalScrollView controls;
+    private JSONArray episodeChoices, restoreEpisode;
+    private JSONObject restorePlayback;
+    private long loadingSince;
     private boolean pointer, ready, resumed, pausedMenu;
     private final Runnable poll = this::refreshPanel;
 
@@ -216,7 +219,7 @@ public class PlayerActivity extends Activity {
         note.setTextColor(0xffccd7e9);
         panel.addView(note, -1, dp(38));
         LinearLayout row = new LinearLayout(this);
-        HorizontalScrollView controls = new HorizontalScrollView(this);
+        controls = new HorizontalScrollView(this);
         controls.setHorizontalScrollBarEnabled(false);
         controls.addView(row, -2, -2);
         panel.addView(controls, -1, -2);
@@ -235,35 +238,42 @@ public class PlayerActivity extends Activity {
         labelPlayer();
         original = button(row, "Страница", R.drawable.menu_address, () -> {
             hideDetails();
+            restoreEpisode = null;
+            restorePlayback = null;
+            restoreSaved = false;
+            started = true;
             reopen = false;
             resumeAt = 0;
             closeVideo();
             hidePoster();
-            pointer = started = true;
+            pointer = true;
             panel.setVisibility(View.GONE);
             web.evaluateJavascript("window.rezkaTV && window.rezkaTV('page')", null);
             move(0, 0, true);
             Toast.makeText(this, "Стрелки — курсор     OK — нажать     Назад — меню", Toast.LENGTH_SHORT).show();
         });
         root.addView(panel, -1, -1);
-        play.requestFocus();
+        beginLoading();
     }
 
     private android.content.SharedPreferences settings() { return getSharedPreferences("player", MODE_PRIVATE); }
 
-    /** Tells player.js which audio, season and episode to select first. */
+    /** Tells player.js where to return to on the first page. Later pages follow the viewer's choices. */
     private String restoreScript() {
-        if (progress == null) return "window.rezkaRestore = null;\n";
-        return "window.rezkaRestore = " + new JSONArray(java.util.Arrays.asList(
-                progress.audio, progress.season, progress.episode)) + ";\n";
+        if (!restoreSaved) return "window.rezkaRestore = null;\n";
+        try {
+            return "window.rezkaRestore = " + new JSONObject()
+                    .put("keys", new JSONArray().put(progress.audio).put(progress.season).put(progress.episode))
+                    .put("position", progress.resumeAt() / 1000.0) + ";\n";
+        } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
-    /** Continues from the saved position unless the page ended up on another episode. */
+    /** The page has moved the site's player to the saved place. The app's own player starts there. */
     private void finishRestoring(JSONObject state) {
-        if (restored || state.optBoolean("restoring")) return;
-        restored = true;
+        if (!restoreSaved) return;
+        restoreSaved = false;
         Progress current = read(state, 0, 0);
-        if (current != null && current.sameVideo(progress)) resumeAt = progress.resumeAt();
+        if (ownPlayer && !ownFailed && current != null && current.sameVideo(progress)) resumeAt = progress.resumeAt();
     }
 
     /** Returns null while a season is open without a selected episode. */
@@ -281,27 +291,23 @@ public class PlayerActivity extends Activity {
 
     /** Saves the position once playback has started. Browsing episodes doesn't lose the previous place. */
     private void saveProgress() {
-        if (!started || opening || reopen) return;
+        if (!started || opening || reopen || (!ready && !pointer)) return;
         // The app's own player can close before the page answers.
         JSONObject own = video == null ? null : new JSONObject();
         try {
             if (own != null) video.describe(own);
         } catch (JSONException impossible) { throw new AssertionError(impossible); }
         long pending = resumeAt;
-        int generation = openGeneration;
         web.evaluateJavascript("window.rezkaTV && window.rezkaTV('progress')", result -> {
-            if (generation != openGeneration && own == null) return;
             try {
                 JSONObject state = new JSONObject(result);
-                if (state.optBoolean("restoring")) return;
                 JSONObject source = own != null ? own : state;
                 double position = own == null && pending > 0 ? pending / 1000.0 : source.optDouble("position", 0);
-                double duration = source.optDouble("duration", 0);
-                Progress current = read(state, position, duration);
+                Progress current = read(state, position, source.optDouble("duration", 0));
                 if (current == null || position <= 0) return;
                 progress = current;
                 current.save(this, getIntent().getStringExtra("url"));
-            } catch (JSONException ignored) { /* The page is loading or uses an embedded player. */ }
+            } catch (JSONException ignored) { /* The page is loading. */ }
         });
     }
 
@@ -707,10 +713,10 @@ public class PlayerActivity extends Activity {
     }
 
     private void showPanel(boolean paused) {
+        saveProgress();
         pausedMenu = paused;
         clearPlaybackOverlay();
         pointer = false;
-        saveProgress();
         cursor.setVisibility(View.INVISIBLE);
         panel.setVisibility(View.VISIBLE);
         panel.bringToFront();
@@ -724,20 +730,54 @@ public class PlayerActivity extends Activity {
         return String.format(java.util.Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
     }
 
+    private void beginLoading() {
+        panel.removeCallbacks(poll);
+        ready = false;
+        pausedMenu = false;
+        loadingSince = SystemClock.uptimeMillis();
+        controls.setVisibility(View.GONE);
+        panelTimeline.setVisibility(View.GONE);
+        panelEpisode.setVisibility(View.GONE);
+        episodeLabel.setVisibility(View.GONE);
+        note.setText(LOADING_HINT);
+    }
+
+    private void unavailable(String message) {
+        note.setText(message);
+        for (View button : new View[]{play, details, bookmark, playerChoice}) button.setVisibility(View.GONE);
+        for (View choice : choices) choice.setVisibility(View.GONE);
+        controls.setVisibility(View.VISIBLE);
+        original.requestFocus();
+    }
+
     private void refreshPanel() {
         panel.removeCallbacks(poll);
         if (!resumed || panel.getVisibility() != View.VISIBLE) return;
         int page = navigation;
-        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('status')", result -> {
+        String status = "window.rezkaTV && window.rezkaTV('status'," + restoreEpisode + ","
+                + restorePlayback + "," + (ownPlayer && !ownFailed) + ")";
+        web.evaluateJavascript(status, result -> {
             if (page != navigation || isDestroyed() || !resumed || panel.getVisibility() != View.VISIBLE) return;
             try {
                 JSONObject state = new JSONObject(result);
-                boolean found = state.getBoolean("ready");
+                if (!state.getBoolean("ready")) {
+                    if (ready) beginLoading();
+                    if (state.optBoolean("restoring")) loadingSince = SystemClock.uptimeMillis();
+                    if (state.optBoolean("regionBlocked")) unavailable(getString(R.string.region_blocked));
+                    else if (state.optBoolean("paidOnly")) unavailable("Нет доступного варианта без подписки.");
+                    else if (state.optBoolean("mediaError") || SystemClock.uptimeMillis() - loadingSince >= 15000)
+                        unavailable("Видео не загрузилось. Откройте «Страница» для проверки.");
+                    panel.removeCallbacks(poll);
+                    panel.postDelayed(poll, 350);
+                    return;
+                }
+                restoreEpisode = null;
+                restorePlayback = null;
+                episodeChoices = state.optJSONArray("episodeChoices");
                 pagePosition = state.optInt("position");
                 finishRestoring(state);
                 if (video != null) video.describe(state);
-                else if (state.optBoolean("playing") && pagePosition * 1000L >= resumeAt) resumeAt = 0;
-                else if (restored && resumeAt > 0 && !state.optBoolean("playing")) {
+                else if (resumeAt > 0 && !state.optBoolean("playing")) {
                     // Show where playback will continue.
                     state.put("position", resumeAt / 1000.0);
                     if (state.optDouble("duration", 0) <= 0 && progress != null) state.put("duration", progress.duration);
@@ -752,31 +792,24 @@ public class PlayerActivity extends Activity {
                 }
                 int duration = state.optInt("duration");
                 int elapsed = state.optInt("position");
-                if (pausedMenu && (!found || state.optBoolean("playing"))) {
+                if (pausedMenu && state.optBoolean("playing")) {
                     pausedMenu = false;
                     showHint(PLAYBACK_HINT);
                 }
                 panelTimeline.update(state, pausedMenu);
                 play.setText(state.optBoolean("playing") ? "К видео" :
                         pausedMenu || (elapsed > 0 && elapsed < duration) ? "Продолжить" : "Смотреть");
-                if (found != ready) {
-                    ready = found;
-                    if (ready) {
-                        showHint(scrollingDetails() ? DETAILS_HINT : PLAYBACK_HINT);
-                        if (detailsOverlay == null) play.requestFocus();
-                    }
+                if (!ready) {
+                    ready = true;
+                    for (View button : new View[]{play, details, bookmark, playerChoice}) button.setVisibility(View.VISIBLE);
+                    controls.setVisibility(View.VISIBLE);
+                    showHint(scrollingDetails() ? DETAILS_HINT : PLAYBACK_HINT);
+                    if (detailsOverlay == null) play.requestFocus();
                 }
-                if (ready && reopen) {
+                if (reopen) {
                     reopen = false;
                     openVideo();
                 }
-                if (!ready) note.setText(state.optBoolean("regionBlocked")
-                        ? getString(R.string.region_blocked)
-                        : state.optBoolean("paidOnly")
-                        ? "Нет доступного варианта без подписки."
-                        : state.optBoolean("blocked")
-                        ? LOADING_HINT
-                        : "Плеер не найден. Откройте «Страница» для проверки.");
                 JSONArray counts = state.getJSONArray("groups");
                 JSONArray selected = state.getJSONArray("selected");
                 for (int i = 0; i < choices.length; i++) {
@@ -789,13 +822,14 @@ public class PlayerActivity extends Activity {
                 // Navigation can finish after the first poll.
             }
             panel.removeCallbacks(poll);
-            panel.postDelayed(poll, restored ? 1800 : 300);
+            panel.postDelayed(poll, 1800);
         });
     }
 
     private void choose(int group) {
+        int page = navigation;
         web.evaluateJavascript("window.rezkaTV('list'," + group + ")", result -> {
-            if (isFinishing() || isDestroyed()) return;
+            if (isFinishing() || isDestroyed() || !ready || page != navigation) return;
             try {
                 JSONArray labels = new JSONArray(result);
                 if (labels.length() == 0) return;
@@ -808,39 +842,36 @@ public class PlayerActivity extends Activity {
                 AlertDialog picker = new AlertDialog.Builder(this).setTitle(groups[group])
                         .setSingleChoiceItems(names, selected, (dialog, index) -> {
                             dialog.dismiss();
-                            web.evaluateJavascript("window.rezkaTV('pick'," + group + "," + index + ")", picked -> {
-                                if (isDestroyed() || !resumed || pointer) return;
-                                boolean episode = group == 1 || group == 2;
-                                // The page answers with the option's key, or false.
-                                boolean done = picked != null && picked.startsWith("\"");
-                                if (done) {
-                                    if (group == 0) keepAudio(picked);
-                                    ownFailed = false;
-                                    labelPlayer();
-                                    if (episode) {
-                                        resumeAt = 0;
-                                        restored = true;
-                                    }
-                                    if (video != null) {
-                                        // The page now loads another stream. Reopen it once its address appears.
-                                        if (!episode) resumeAt = video.position();
-                                        reopen = episode || !video.paused();
-                                        closeVideo();
-                                        showPoster();
-                                    }
-                                }
-                                if (done && episode) {
-                                    pausedMenu = false;
-                                    showPoster();
-                                    showHint(PLAYBACK_HINT);
+                            if (!ready || page != navigation || names[index].startsWith("✓")) return;
+                            beginLoading();
+                            int selection = ++navigation;
+                            boolean episode = group == 1 || group == 2;
+                            restoreEpisode = episode ? null : episodeChoices;
+                            if (episode) resumeAt = 0;
+                            if (video != null) {
+                                if (!episode) resumeAt = video.position();
+                                reopen = episode || !video.paused();
+                                closeVideo();
+                                showPoster();
+                            }
+                            if (episode || (ownPlayer && !ownFailed)) {
+                                pick(group, index, selection);
+                                return;
+                            }
+                            // Keep this in the activity because audio changes can replace the document.
+                            playback("playback", 0, value -> {
+                                if (isDestroyed() || !resumed || selection != navigation) return;
+                                try {
+                                    JSONObject state = new JSONObject(value);
+                                    restorePlayback = new JSONObject()
+                                            .put("position", state.getDouble("position"))
+                                            .put("paused", state.getBoolean("paused"));
+                                    if (ownPlayer) resumeAt = Math.round(state.getDouble("position") * 1000);
+                                    pick(group, index, selection);
+                                } catch (JSONException ignored) {
                                     refreshPanel();
-                                    return;
                                 }
-                                note.setText(done ? groups[group] + " · " + names[index]
-                                        : "Вариант недоступен. Выберите другой.");
                             });
-                            play.requestFocus();
-                            panel.postDelayed(poll, 500);
                         }).create();
                 ListView list = picker.getListView();
                 list.setFocusableInTouchMode(true);
@@ -860,15 +891,19 @@ public class PlayerActivity extends Activity {
         });
     }
 
-    /** Saves a chosen track at once, because the site can open another page for it. */
-    private void keepAudio(String picked) {
-        saveProgress();
-        try {
-            String key = new JSONArray("[" + picked + "]").getString(0);
-            if (progress == null) return;
-            progress = progress.withAudio(key);
-            progress.save(this, getIntent().getStringExtra("url"));
-        } catch (JSONException e) { throw new IllegalStateException(e); }
+    private void pick(int group, int index, int selection) {
+        web.evaluateJavascript("window.rezkaTV('pick'," + group + "," + index + ")", picked -> {
+            if (isDestroyed() || !resumed || pointer || selection != navigation) return;
+            if ("true".equals(picked)) {
+                ownFailed = false;
+                labelPlayer();
+                if (group == 1 || group == 2) showPoster();
+            } else {
+                restoreEpisode = null;
+                restorePlayback = null;
+            }
+            refreshPanel();
+        });
     }
 
     /** Hides a page the site opened, such as another audio track, until its player is ready. */
@@ -920,9 +955,9 @@ public class PlayerActivity extends Activity {
         }
         int generation = ++overlayGeneration;
         buffering.removeCallbacks(checkBuffering);
-        // The site's player continues from the saved position or the one the app's player reached.
+        // The site's player takes over at the position the app's player reached.
         int value = seconds;
-        if (starts && video == null) {
+        if ("play".equals(command) && video == null) {
             value = (int) (resumeAt / 1000);
             resumeAt = 0;
         }
@@ -990,6 +1025,13 @@ public class PlayerActivity extends Activity {
         int key = event.getKeyCode();
         if (!pointer && key != KeyEvent.KEYCODE_MENU) {
             boolean watching = panel.getVisibility() != View.VISIBLE;
+            if (!ready || buffering.isShown()) {
+                if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_VOLUME_UP ||
+                        key == KeyEvent.KEYCODE_VOLUME_DOWN || key == KeyEvent.KEYCODE_VOLUME_MUTE ||
+                        (controls.isShown() && (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER)))
+                    return super.dispatchKeyEvent(event);
+                return true;
+            }
             if ((key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) && scrollingDetails()) {
                 if (down) detailsScroll.smoothScrollBy(0, key == KeyEvent.KEYCODE_DPAD_UP ? -dp(80) : dp(80));
                 return true;

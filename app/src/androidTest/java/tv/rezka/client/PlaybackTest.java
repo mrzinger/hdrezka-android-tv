@@ -287,6 +287,54 @@ public class PlaybackTest {
         await("visible picture", 15, this::pictureVisible);
     }
 
+    @Test public void waitsForNewMediaAfterEverySelection() throws Exception {
+        open(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
+        // Change the selected label immediately, but hold the old playable source until load().
+        evaluate("(()=>{['b-translator__item','b-simple_season__item','b-simple_episode__item'," +
+                "'b-quality__item'].forEach(cls=>{" +
+                "const row=document.body.appendChild(document.createElement('div'));" +
+                "for(const name of ['A','B']){const el=row.appendChild(document.createElement('button'));" +
+                "el.className=cls+(name==='A'?' active':'');el.textContent=name;" +
+                "el.onclick=()=>{row.firstChild.classList.remove('active');el.classList.add('active')};}" +
+                "});return true})()");
+        await("switch menus", 6, () -> showing("Качество"));
+        for (int group = 0; group < 4; group++) {
+            double position = 23.75 + group;
+            evaluate("document.querySelector('video').currentTime=" + position);
+            await("seek before selection", 5, () -> "false".equals(evaluate("document.querySelector('video').seeking")));
+            for (int step = 0; step < group + 2; step++) press(KeyEvent.KEYCODE_DPAD_RIGHT);
+            press(KeyEvent.KEYCODE_DPAD_CENTER);
+            await("picker", 4, () -> !player.hasWindowFocus());
+            press(KeyEvent.KEYCODE_DPAD_DOWN);
+            press(KeyEvent.KEYCODE_DPAD_CENTER);
+            String selection = "window.rezkaTV('list'," + group + ")[1].startsWith('✓')";
+            await("selected option", 4, () -> "true".equals(evaluate(selection)));
+            SystemClock.sleep(900);
+            assertTrue(showing("Загрузка плеера"));
+            assertFalse(showing("Смотреть"));
+            assertFalse(showing("Качество"));
+            press(KeyEvent.KEYCODE_MEDIA_PLAY);
+            press(KeyEvent.KEYCODE_DPAD_CENTER);
+            assertTrue(state().getBoolean("paused"));
+            evaluate("document.querySelector('video').load()");
+            await("replacement ready", 8, () -> showing("Качество"));
+            boolean sameEpisode = group == 0 || group == 3;
+            assertEquals("Position after group " + group, sameEpisode ? position : 0,
+                    state().getDouble("time"), 0.25);
+            assertTrue(state().getBoolean("paused"));
+            assertTrue(showing(sameEpisode ? "Продолжить" : "Смотреть"));
+            if (sameEpisode) {
+                // Some players reset to zero on the first play event after switching.
+                evaluate("(()=>{const v=document.querySelector('video');" +
+                        "v.addEventListener('play',()=>{v.currentTime=0},{once:true})})()");
+                press(KeyEvent.KEYCODE_DPAD_CENTER);
+                await("advancing from checkpoint", 6, () -> playing(position + 0.6));
+                press(KeyEvent.KEYCODE_DPAD_CENTER);
+                await("pause after switch", 5, () -> showing("Продолжить"));
+            }
+        }
+    }
+
     @Test public void playsPausesSeeksAndResumes() throws Exception {
         open(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
         press(KeyEvent.KEYCODE_DPAD_CENTER);
@@ -367,11 +415,16 @@ public class PlaybackTest {
         return !state.getBoolean("paused") && state.getDouble("time") > after && state.getInt("frames") > 0;
     }
 
-    private JSONObject state() throws Exception {
+    private String evaluate(String script) throws Exception {
         BlockingQueue<String> result = new ArrayBlockingQueue<>(1);
-        device.runOnMainSync(() -> web.evaluateJavascript(STATE, result::add));
+        device.runOnMainSync(() -> web.evaluateJavascript(script, result::add));
         String value = result.poll(10, TimeUnit.SECONDS);
         assertNotNull("WebView did not respond", value);
+        return value;
+    }
+
+    private JSONObject state() throws Exception {
+        String value = evaluate(STATE);
         Log.i("PlaybackTest", value);
         JSONObject state = new JSONObject(value);
         assertTrue("Media error: " + value, state.isNull("error"));

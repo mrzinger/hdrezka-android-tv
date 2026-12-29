@@ -51,8 +51,6 @@ final class Progress {
         return other != null && season.equals(other.season) && episode.equals(other.episode);
     }
 
-    Progress withAudio(String name) { return new Progress(name, season, episode, position, duration); }
-
     /** Where to start, in milliseconds. A video watched to its credits starts over. */
     long resumeAt() {
         boolean finished = duration > 0 && duration - position <= Math.min(60, duration * 0.05);
