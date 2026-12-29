@@ -204,6 +204,7 @@ public class PlayerActivity extends Activity {
         for (int i = 0; i < groups.length; i++) {
             final int group = i;
             choices[i] = button(row, groups[i], () -> choose(group));
+            choices[i].setMaxWidth(dp(260));
             choices[i].setVisibility(View.GONE);
         }
         bookmark = button(row, "", this::toggleBookmark);
@@ -688,7 +689,10 @@ public class PlayerActivity extends Activity {
                         ? LOADING_HINT
                         : "Плеер не найден. Откройте «Страница» для проверки.");
                 JSONArray counts = state.getJSONArray("groups");
+                JSONArray selected = state.getJSONArray("selected");
                 for (int i = 0; i < choices.length; i++) {
+                    String name = selected.optString(i);
+                    choices[i].setText(name.isEmpty() ? groups[i] : groups[i] + (i == 0 ? ": " : " ") + name);
                     if (counts.optInt(i) == 0 && choices[i].hasFocus()) play.requestFocus();
                     choices[i].setVisibility(counts.optInt(i) > 0 ? View.VISIBLE : View.GONE);
                 }

@@ -149,10 +149,12 @@ async function checkPlayer() {
     if (!mode || !tv('status').ready || tv('list',0).length !== 1) throw Error('TV mode or paid filtering');
     if (!picked) throw Error('switch away from paid default');
     if (tv('status').episodeLabel) throw Error('film should not have an episode label');
+    if (tv('status').selected.join('|') !== 'Track A||') throw Error('selected film audio');
     seasons = [Object.assign({}, choice, {textContent:'2 сезон'})];
     if (tv('status').episodeLabel) throw Error('do not guess an episode');
     episodes = [Object.assign({}, choice, {textContent:'7 серия'})];
     if (tv('status').episodeLabel !== 'Сезон 2 · Серия 7') throw Error('selected season and episode');
+    if (tv('status').selected.join('|') !== 'Track A|2|7') throw Error('selected series options');
     episodes[0].textContent = '8';
     if (tv('status').episodeLabel !== 'Сезон 2 · Серия 8') throw Error('changed episode');
     video.readyState = 4;
@@ -180,6 +182,7 @@ async function checkPlayer() {
     if (tv('status').episodeLabel !== 'Сезон 2 · Серия 8') throw Error('episode during playback');
     seasons = episodes = [];
     if (tv('status').episodeLabel) throw Error('clear episode when selection disappears');
+    if (tv('status').selected.join('|') !== 'Track A||') throw Error('clear selected options');
     video.paused = true;
     video.currentTime = 3;
     const ranges = [[0, 7.5], [12, 24]];
