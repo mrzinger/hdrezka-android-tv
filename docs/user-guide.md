@@ -1,0 +1,62 @@
+# Rezka TV user guide
+
+[Back to Rezka TV](../README.md) · [Remote controls](#using-the-remote) · [Storage](#playback-and-storage) · [Troubleshooting](#diagnosing-a-failed-page-load)
+
+## Installing and updating a release
+
+Requires Android 8.0 or newer and an up-to-date Android System WebView.
+
+Download **RezkaTV.apk** from the [latest GitHub release](https://github.com/mrzinger/hdrezka-android-tv/releases/latest) and install it on the TV. If a debug build is installed, uninstall it first. This clears its settings. Keep the signed build installed for future updates.
+
+Release builds check GitHub on startup. Choose **Обновления** in the sidebar for a manual check and **Обновить** to download. If Android opens settings, allow Rezka TV to install unknown apps and press Back. Confirm the Android installer prompt. TV firmware or device policy can block sideloading. Debug builds only check manually and cannot install release updates.
+
+The updater reads update.json from the latest public release. It downloads the APK from that version's tag, independently of the configured catalog address. It checks size, SHA-256, package ID, version name, increasing version code and the installed signing certificate before opening Android's installer. A missing release or network error is quiet on startup.
+
+## Site settings
+
+The default site is `https://rezka.ag/`. Use **Адрес** to set a trusted HTTPS site with compatible catalog markup. Only the host is saved. The app blocks top-level redirects to other hosts. The app reads the catalog from this site and plays video through Android System WebView.
+
+## Using the remote
+
+### Catalog and search
+
+- The menu runs down the left side of the catalog. Press Left from the first poster in any row to open it at the current section, or at **Далее** from the last row. Press Right to return to that poster. The short menu shows icons and names the selected one. Choose the double arrow at the top to show or hide all the names. The app remembers your choice.
+- Use the arrows and OK to browse **Главная**, **Фильмы**, **Сериалы** or **Поиск**. **Далее** appears when the site supplies a recognized next-page link. Back returns to the previous page at the poster you left.
+- In **Поиск**, pause after typing at least two characters to see up to five title suggestions from the site. Each suggestion shows a thumbnail, original title, year and rating when available. Press Back to hide the keyboard, then Down and OK to open a suggestion. Choose **Все результаты** or use the keyboard’s search key for the full list. Back closes the search dialog.
+- Hold OK on a poster to add or remove a bookmark. A star marks saved titles. **Закладки** lists them, newest first. On the title screen, choose **В закладки** to save the title or **В закладках** to remove it.
+
+### Title details and playback
+
+- Open a title with OK. Use Left and Right to select **Смотреть**, **Инфо**, **Озвучка**, **Сезон**, **Серия**, **Качество**, **В закладки** or **Страница**. The app only shows selection menus when it finds matching options on the site.
+- Choose **Инфо** to see all available title details, including ratings and vote counts, release date, countries, directors, genres, quality, translations, age rating, runtime, collections, cast and synopsis. If the player opens a translation without the full table, the app requests the title page from the same site when you open **Инфо**. The listed quality and translations describe the title. Use the playback menus to see what you can select. Details appear over the right side of the title screen. Left and Right still move between controls. When **Инфо** is focused and the details overflow, Up and Down scroll them. Select **Инфо** again or press Back to hide the details.
+- The player prefers free 1080p, then the highest available free resolution. Use **Качество** to change it for the current title. Your selection carries over to other episodes on the same page when available.
+- During playback, OK toggles playback and Left or Right seeks ten seconds. Pausing opens the same controls as Back, with **Пауза** and the timeline visible. Press Left or Right to browse the menu, or press OK on **Продолжить** to resume. During playback, each seek briefly shows the timeline and a fading **−10 sec** or **+10 sec** label on the corresponding side. Back returns to the controls. The current season and episode appear below the title when the site identifies both. Back from the controls closes the title. If the site enters fullscreen, Back exits fullscreen first.
+- A spinner and **Буферизация…** appear while the video waits for more data at startup or during playback. A percentage and bar show how much of the three seconds of video that playback may need has loaded. Short waits often end before 100%. On the timeline, green shows elapsed time and light blue shows how far you can play from the current position before more data is needed.
+- Press Up or Down while playing or paused to adjust the video volume in 5% steps. The level appears briefly on screen. The dedicated volume buttons still control system audio.
+- Some embedded players restrict direct controls and timing. Choose **Страница** to use the original site with a pointer. Move with the arrows, press OK to click, and hold Up or Down at the screen edge to scroll.
+
+### Availability
+
+The client skips catalog cards marked premium and hides recognized paid controls on the title page. If the selected translation requires a subscription, the app tries the first free translation. While that switch loads, the title screen shows **Загрузка плеера…**. When only paid choices remain for about five seconds, it says that no subscription-free option is available and playback stays blocked. It has no subscription or payment flow. The filters depend on the site's HTML. Unmarked paid options or content inside a separate embedded player may still appear. The site enforces access. Availability, playback and region restrictions depend on the configured site. If the site says a video is unavailable in your region, the title screen shows that explanation instead of starting playback.
+
+## Playback and storage
+
+The player saves eligible HTTPS video files and media segments as WebView reads them. It keeps up to **1 GiB** in Android's app cache, evicting the least recently used blocks first. Rewinding or reopening a title can reuse those bytes. The light blue timeline shows what the player has buffered for playback. It doesn't show everything saved on disk.
+
+Each quality has its own video data. Switching to 720p halfway through a movie doesn't make the cache download the first half in 720p. The site controls where playback resumes and how far ahead it loads. If playback keeps stalling, try a lower resolution under **Качество**.
+
+Reuse requires matching requests and explicit server permission to cache the response. Entries expire after at most 24 hours. Combining separate downloads requires a matching strong ETag. Changed stream links, requests with cookies or authentication, and unsupported players may require another download. The cache doesn't provide offline playback.
+
+The catalog and title screen share a separate poster cache of up to 24 MiB in memory and 64 MiB on disk. Posters can be reused for up to seven days, subject to server cache directives. Clearing the app cache in Android settings removes both video and poster files.
+
+Bookmarks stay on the TV and are not synced with a site account. They open on the address set in **Адрес**, so they keep working when you switch to a mirror with the same links. Uninstalling the app or clearing its data removes them.
+
+## Diagnosing a failed page load
+
+Select **Диагностика** in the catalog menu or press **Menu** in the catalog or player. Up and Down scroll the newest-first log. Left and Right select a button. Press Back to close the panel.
+
+The panel shows the app, Android and WebView versions and the last 60 events with elapsed times. It tracks main-page navigation, blocked redirects, HTTP errors, certificate failures, WebView errors, site verification and catalog counts. A finished page load can still be an error page. The log stays in memory and excludes URL paths, search terms and cookies. **Очистить** clears it.
+
+Choose **Проверить DNS** to ask Android to resolve the configured host. The result shows the number of addresses found. A successful lookup does not guarantee that WebView can reach the site. If you see **Anubis**, the app displays the site's own verification or denial page. Press Back to return to the catalog controls.
+
+The catalog and **Диагностика** show the version and an eight-character build ID. Changes to `app/src/main` or `app/build.gradle` automatically change the ID on the next build. Debug builds also show `debug`.
