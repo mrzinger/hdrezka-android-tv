@@ -108,6 +108,48 @@
         const [, season, episode] = selected;
         return season && episode ? 'Сезон ' + season + ' · Серия ' + episode : '';
     }
+    // A translation may navigate to a new page with season 1 selected. Restore one
+    // menu at a time because changing the season replaces the episode list.
+    function restoreEpisode(groups, choices) {
+        if (!Array.isArray(choices)) return false;
+        for (let i = 1; i <= 2; i++) {
+            const index = groups[i].findIndex(item => item.label.replace(/сезон|серия/gi, '').trim() === choices[i - 1]);
+            if (index < 0) return false;
+            if (!groups[i][index].active) return window.rezkaTV('pick', i, index);
+        }
+        return false;
+    }
+    // PlayerJS can reload the source on the first play after a switch, even
+    // after a successful paused seek. Protect the checkpoint until time advances.
+    let checkpoint = null;
+    function protectPosition(event) {
+        if (!checkpoint) return;
+        const video = event.target;
+        if (video !== checkpoint.video || video.seeking || video.readyState < 1) return;
+        if (video.ended || video.currentTime >= checkpoint.target + 1) checkpoint = null;
+        else if (video.currentTime < checkpoint.target - 0.2) {
+            if (++checkpoint.retries > 3) checkpoint = null;
+            else video.currentTime = checkpoint.target;
+        }
+    }
+    for (const event of ['loadedmetadata', 'seeked', 'timeupdate', 'playing'])
+        document.addEventListener(event, protectPosition, true);
+
+    function restorePosition(video, saved) {
+        if (!saved || !Number.isFinite(saved.position)) return true;
+        if (video.seeking) return false;
+        const end = Number.isFinite(video.duration) ? Math.max(0, video.duration - 0.1) : saved.position;
+        const target = Math.min(saved.position, end);
+        if (Math.abs(video.currentTime - target) > 0.2) {
+            video.pause();
+            video.currentTime = target;
+            return false;
+        }
+        checkpoint = {video, target, retries: 0};
+        if (saved.paused && !video.paused) video.pause();
+        if (!saved.paused && video.paused) video.play().catch(() => {});
+        return true;
+    }
     function resolution(item) {
         const match = item.label.match(/(\d{3,4})\s*[pр]/i) || item.label.match(/^(\d{3,4})$/);
         if (match) return Number(match[1]);
@@ -239,7 +281,21 @@
         }
         return locked ? 'switching' : 'ready';
     }
-    let previous, picture;
+    let previous, picture, pending;
+    // The site can mark a choice active while the old video still has playable frames.
+    document.addEventListener('loadstart', event => {
+        if (pending && event.target === pending.video) pending.reloaded = true;
+    }, true);
+
+    function selectionReady(video, groups) {
+        if (!pending) return true;
+        const {group, label, source, reloaded} = pending;
+        if (video === pending.video && !reloaded && video.currentSrc === source) return false;
+        if (!groups[group].some(item => item.active && item.label === label)) return false;
+        pending = null;
+        return true;
+    }
+
     function selectVideo(box) {
         if (!box || box.matches('video')) return box;
         const videos = Array.from(box.querySelectorAll('video'));
@@ -377,7 +433,8 @@
         return fullDetails.result;
     }
 
-    window.rezkaTV = function (action, group, index) {
+    window.rezkaTV = function (action, group, index, nativePlayer) {
+        if (action === 'pick' || action === 'seek' || action === 'page') checkpoint = null;
         if (action === 'details') return details();
         const box = stage();
         if (action === 'volume') {
@@ -412,8 +469,12 @@
         if (action === 'pick') {
             const item = options(group)[index];
             if (item) {
-                if (!item.active) expectSource();
-                try { item.pick(); } catch (_) { return false; }
+                const video = selectVideo(box);
+                if (!item.active) {
+                    expectSource();
+                    if (video) pending = {group, label: item.label, video, source: video.currentSrc};
+                }
+                try { item.pick(); } catch (_) { pending = null; return false; }
                 if (group === QUALITY) preferred = item.label;
                 lastChoice = null;
             }
@@ -429,8 +490,19 @@
             const groups = selectors.map((_, i) => options(i));
             const selected = selection(groups);
             const region = regionBlocked(box, video);
+            // The native player can open a playlist even if WebView cannot decode it.
+            if (!nativePlayer && video && !blocked && !video.error && video.readyState < 3 && video.preload !== 'auto')
+                video.preload = 'auto';
+            const playable = !blocked && !region && (nativePlayer ? !!box :
+                !!video && !video.error && video.readyState >= 3 && selectionReady(video, groups));
+            const episodeChoices = episodeLabel(selected) ? selected.slice(1) : null;
+            const sameEpisode = !group || (episodeChoices && episodeChoices.every((label, i) => label === group[i]));
+            if (index && video && !video.paused && (!playable || !sameEpisode || index.paused)) video.pause();
+            const restoring = playable && restoreEpisode(groups, group);
+            const ready = playable && !restoring && (nativePlayer || !sameEpisode || restorePosition(video, index));
             return {
-                ready: !!box && !blocked && !region, blocked, paidOnly: paidOnly(), regionBlocked: region,
+                ready, restoring, episodeChoices, blocked, paidOnly: paidOnly(), regionBlocked: region,
+                mediaError: !!video && !!video.error,
                 groups: groups.map(items => items.length), selected,
                 episodeLabel: blocked ? '' : episodeLabel(selected),
                 hasFrame: hasFrame(video),

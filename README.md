@@ -17,6 +17,8 @@ Watch HDRezka movies and series on Android TV using your remote. Rezka TV is an 
 | Pause with OK, skip ten seconds with Left or Right, or switch audio tracks under **Озвучка**. | Select a resolution under **Качество**. Try a lower setting if playback keeps stalling. |
 | ![Playback timeline with the audio control highlighted](docs/screenshots/player.png) | ![Video quality options from 360p to 1080p](docs/screenshots/quality.png) |
 
+When you switch audio or quality, the playback controls stay hidden while the player loads the selection and restores your position in the same episode or film.
+
 ## Documentation
 
 - [User guide](docs/user-guide.md) · [Site settings](docs/user-guide.md#site-settings) · [Playback and storage](docs/user-guide.md#playback-and-storage) · [Troubleshooting](docs/user-guide.md#diagnosing-a-failed-page-load)
