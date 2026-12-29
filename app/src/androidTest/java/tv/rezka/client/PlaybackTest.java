@@ -290,6 +290,67 @@ public class PlaybackTest {
         await("visible picture", 15, this::pictureVisible);
     }
 
+    @Test public void ownPlayerKeepsLastFrameWhileAudioChanges() throws Exception {
+        serveAssets();
+        keepsLastFrame(true, "https://fixture.invalid/film.m3u8", "'https://fixture.invalid/episode.m3u8'");
+    }
+
+    @Test public void sitePlayerKeepsLastFrameWhileAudioChanges() throws Exception {
+        keepsLastFrame(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "old");
+    }
+
+    @Test public void sitePlayerKeepsLastFrameOfVideoFromAnotherSite() throws Exception {
+        // Scripts can't read this picture.
+        keepsLastFrame(false, "https://media.invalid/clip.mp4", "'https://media.invalid/clip.mp4?2'");
+    }
+
+    /** The page removes the old video at once and opens the next one six seconds later. */
+    private void keepsLastFrame(boolean own, String address, String next) throws Exception {
+        open(own, address, "<a class=\"b-translator__item active\">A</a><a class=\"b-translator__item\" id=\"next\">B</a>" +
+                "<script>document.getElementById('next').onclick=e=>{const v=document.querySelector('video'),old=v.src;" +
+                "document.querySelector('.active').classList.remove('active');e.target.classList.add('active');" +
+                "v.removeAttribute('src');v.load();setTimeout(()=>{window.replaced=true;v.src=" + next + "},6000)}</script>");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("playback", 30, () -> own ? ownPlaying(3) : playing(3));
+        await("visible picture", 15, this::pictureVisible);
+        press(KeyEvent.KEYCODE_BACK);
+        await("audio menu", 10, () -> showing("Озвучка"));
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("picker", 4, () -> !player.hasWindowFocus());
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("switch", 10, () -> player.hasWindowFocus() && "false".equals(evaluate("!!document.querySelector('video').src")));
+        int checks = 0;
+        while (!"true".equals(evaluate("!!window.replaced"))) {
+            boolean visible = pictureVisible();
+            // The next video may have started during the screenshot.
+            if ("true".equals(evaluate("!!window.replaced"))) break;
+            assertTrue("The last frame is gone at check " + checks, visible);
+            checks++;
+            SystemClock.sleep(200);
+        }
+        assertTrue("Too few checks: " + checks, checks > 3);
+        await("next video", 30, () -> own ? ownPlaying(3) : playing(3));
+        await("moving picture", 10, () -> {
+            int[] before = upperPicture();
+            SystemClock.sleep(700);
+            return pictureVisible() && !java.util.Arrays.equals(before, upperPicture());
+        });
+    }
+
+    /** Samples the picture above the menu's title and timeline. */
+    private int[] upperPicture() {
+        Bitmap screen = device.getUiAutomation().takeScreenshot();
+        int[] colors = new int[160 * 40];
+        if (screen == null) return colors;
+        Bitmap pixels = screen.copy(Bitmap.Config.ARGB_8888, false);
+        for (int i = 0; i < colors.length; i++)
+            colors[i] = pixels.getPixel(i % 160 * pixels.getWidth() / 160, i / 160 * pixels.getHeight() / 90);
+        return colors;
+    }
+
     @Test public void waitsForNewMediaAfterEverySelection() throws Exception {
         open(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
         // Change the selected label immediately, but hold the old playable source until load().
@@ -382,9 +443,23 @@ public class PlaybackTest {
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             if ("/clip.mp4".equals(request.getUrl().getPath()))
-                return new WebResourceResponse("video/mp4", null, new ByteArrayInputStream(clip));
+                return video(request.getRequestHeaders().get("Range"));
             return PAGE.equals(request.getUrl().toString())
                     ? new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(html)) : null;
+        }
+
+        /** Answers ranges, because WebView can't seek in a video without them. */
+        private WebResourceResponse video(String range) {
+            if (range == null) return new WebResourceResponse("video/mp4", null, new ByteArrayInputStream(clip));
+            String[] bounds = range.substring("bytes=".length()).split("-");
+            int start = Integer.parseInt(bounds[0]);
+            int end = bounds.length > 1 ? Math.min(clip.length, Integer.parseInt(bounds[1]) + 1) : clip.length;
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("Accept-Ranges", "bytes");
+            headers.put("Content-Length", Integer.toString(end - start));
+            headers.put("Content-Range", "bytes " + start + "-" + (end - 1) + "/" + clip.length);
+            return new WebResourceResponse("video/mp4", null, 206, "Partial Content", headers,
+                    new VideoRequests.Response(206, headers, new ByteArrayInputStream(clip, start, end - start)).webViewBody());
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {

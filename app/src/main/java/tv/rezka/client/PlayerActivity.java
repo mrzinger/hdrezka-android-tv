@@ -19,6 +19,8 @@ public class PlayerActivity extends Activity {
     private LinearLayout loading;
     private TextView episodeLabel, panelEpisode;
     private ImageView poster;
+    /** The last frame of the video being replaced by another audio track or quality. */
+    private ImageView still;
     private long posterDeadline;
     private final Runnable checkFrame = this::checkFrame;
     private FrameLayout root;
@@ -71,6 +73,11 @@ public class PlayerActivity extends Activity {
         poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
         loading.addView(poster, -1, -1);
         Posters.load(getIntent().getStringExtra("image"), poster, task -> new Thread(task).start());
+        still = new ImageView(this);
+        still.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        still.setBackgroundColor(Color.BLACK);
+        still.setVisibility(View.GONE);
+        root.addView(still, -1, -1);
         cursor = new View(this);
         GradientDrawable dot = new GradientDrawable();
         dot.setShape(GradientDrawable.OVAL);
@@ -758,6 +765,7 @@ public class PlayerActivity extends Activity {
                 + restorePlayback + "," + (ownPlayer && !ownFailed) + ")";
         web.evaluateJavascript(status, result -> {
             if (page != navigation || isDestroyed() || !resumed || panel.getVisibility() != View.VISIBLE) return;
+            boolean starting = false;
             try {
                 JSONObject state = new JSONObject(result);
                 if (!state.getBoolean("ready")) {
@@ -785,7 +793,10 @@ public class PlayerActivity extends Activity {
                 String label = state.optString("episodeLabel");
                 panelEpisode.setText(label);
                 panelEpisode.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
-                if (state.optBoolean("hasFrame")) hidePoster();
+                // Reveal the new video soon after it starts.
+                starting = still.getVisibility() == View.VISIBLE && (reopen || opening || state.optBoolean("playing"));
+                // The page's own video doesn't end the wait for the app's player.
+                if (state.optBoolean("hasFrame") && !reopen && !opening) hidePoster();
                 else if (loading.getVisibility() == View.VISIBLE) {
                     episodeLabel.setText(label);
                     episodeLabel.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
@@ -822,7 +833,7 @@ public class PlayerActivity extends Activity {
                 // Navigation can finish after the first poll.
             }
             panel.removeCallbacks(poll);
-            panel.postDelayed(poll, 1800);
+            panel.postDelayed(poll, starting ? 350 : 1800);
         });
     }
 
@@ -847,31 +858,11 @@ public class PlayerActivity extends Activity {
                             int selection = ++navigation;
                             boolean episode = group == 1 || group == 2;
                             restoreEpisode = episode ? null : episodeChoices;
-                            if (episode) resumeAt = 0;
-                            if (video != null) {
-                                if (!episode) resumeAt = video.position();
-                                reopen = episode || !video.paused();
-                                closeVideo();
-                                showPoster();
-                            }
-                            if (episode || (ownPlayer && !ownFailed)) {
-                                pick(group, index, selection);
-                                return;
-                            }
-                            // Keep this in the activity because audio changes can replace the document.
-                            playback("playback", 0, value -> {
-                                if (isDestroyed() || !resumed || selection != navigation) return;
-                                try {
-                                    JSONObject state = new JSONObject(value);
-                                    restorePlayback = new JSONObject()
-                                            .put("position", state.getDouble("position"))
-                                            .put("paused", state.getBoolean("paused"));
-                                    if (ownPlayer) resumeAt = Math.round(state.getDouble("position") * 1000);
-                                    pick(group, index, selection);
-                                } catch (JSONException ignored) {
-                                    refreshPanel();
-                                }
-                            });
+                            if (episode) {
+                                resumeAt = 0;
+                                dropFrame();
+                                change(group, index, selection);
+                            } else holdFrame(selection, () -> change(group, index, selection));
                         }).create();
                 ListView list = picker.getListView();
                 list.setFocusableInTouchMode(true);
@@ -889,6 +880,72 @@ public class PlayerActivity extends Activity {
                 list.setSelection(selected);
             } catch (JSONException ignored) { refreshPanel(); }
         });
+    }
+
+    /** Remembers the playback state, closes the app's player and selects the option on the page. */
+    private void change(int group, int index, int selection) {
+        boolean episode = group == 1 || group == 2;
+        if (video != null) {
+            if (!episode) resumeAt = video.position();
+            reopen = episode || !video.paused();
+            closeVideo();
+            showPoster();
+        }
+        if (episode || (ownPlayer && !ownFailed)) {
+            pick(group, index, selection);
+            return;
+        }
+        // Keep this in the activity because audio changes can replace the document.
+        playback("playback", 0, value -> {
+            if (isDestroyed() || !resumed || selection != navigation) return;
+            try {
+                JSONObject state = new JSONObject(value);
+                restorePlayback = new JSONObject()
+                        .put("position", state.getDouble("position"))
+                        .put("paused", state.getBoolean("paused"));
+                if (ownPlayer) resumeAt = Math.round(state.getDouble("position") * 1000);
+                pick(group, index, selection);
+            } catch (JSONException ignored) {
+                refreshPanel();
+            }
+        });
+    }
+
+    /** Covers the player with the frame on screen until the next video starts, then runs the change. */
+    private void holdFrame(int selection, Runnable change) {
+        // Before the first playback the poster stays. During another switch the earlier frame does.
+        if (loading.getVisibility() == View.VISIBLE) {
+            change.run();
+            return;
+        }
+        java.util.function.Consumer<android.graphics.Bitmap> hold = frame -> {
+            if (isDestroyed() || !resumed || selection != navigation) return;
+            if (frame != null) {
+                exitFullscreen();
+                still.setImageBitmap(frame);
+                still.setVisibility(View.VISIBLE);
+                showPoster();
+            }
+            change.run();
+        };
+        if (video != null) video.copyFrame(hold);
+        else web.evaluateJavascript("window.rezkaTV && window.rezkaTV('frame')", result -> hold.accept(readFrame(result)));
+    }
+
+    /** Decodes the page's data URL. Returns null if the page kept the frame itself or has none. */
+    private static android.graphics.Bitmap readFrame(String result) {
+        String prefix = "data:image/jpeg;base64,";
+        try {
+            String url = new JSONArray("[" + result + "]").optString(0);
+            if (!url.startsWith(prefix)) return null;
+            byte[] image = android.util.Base64.decode(url.substring(prefix.length()), android.util.Base64.DEFAULT);
+            return android.graphics.BitmapFactory.decodeByteArray(image, 0, image.length);
+        } catch (JSONException | IllegalArgumentException invalid) { return null; }
+    }
+
+    private void dropFrame() {
+        still.setVisibility(View.GONE);
+        still.setImageDrawable(null);
     }
 
     private void pick(int group, int index, int selection) {
@@ -918,6 +975,7 @@ public class PlayerActivity extends Activity {
     private void hidePoster() {
         poster.removeCallbacks(checkFrame);
         loading.setVisibility(View.GONE);
+        dropFrame();
     }
 
     private void checkFrame() {
@@ -940,7 +998,8 @@ public class PlayerActivity extends Activity {
         hideDetails();
         panel.setVisibility(View.GONE);
         if (loading.getVisibility() == View.VISIBLE && posterDeadline == 0) {
-            boolean hasArtwork = poster.getDrawable() != null || episodeLabel.getVisibility() == View.VISIBLE;
+            boolean hasArtwork = still.getVisibility() == View.VISIBLE || poster.getDrawable() != null
+                    || episodeLabel.getVisibility() == View.VISIBLE;
             if (hasArtwork && ("play".equals(command) || "toggle".equals(command))) {
                 posterDeadline = SystemClock.uptimeMillis() + 30000;
                 poster.postDelayed(checkFrame, 100);
