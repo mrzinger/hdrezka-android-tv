@@ -1,0 +1,209 @@
+package tv.rezka.client;
+
+import static org.junit.Assert.*;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.GridView;
+import android.widget.TextView;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import org.junit.After;
+import org.junit.Test;
+
+/** Opens generated site pages that paint magenta long before they finish loading. The viewer must never see them. */
+public class SitePageTest {
+    private static final String HOST = "https://fixture.invalid";
+    private static final String SITE = "<html><body style=\"margin:0;background:#f0f\">" +
+            "<div style=\"height:200vh;background:#f0f\"></div><img src=\"/slow\">";
+    private final Instrumentation device = InstrumentationRegistry.getInstrumentation();
+    private Activity screen;
+
+    private interface Check { boolean passes(); }
+
+    @After public void close() {
+        if (screen != null) device.runOnMainSync(screen::finish);
+        preferences().edit().clear().commit();
+    }
+
+    @Test public void keepsCatalogCoveredAfterVerification() {
+        preferences().edit().putString("host", HOST).commit();
+        launch(new Intent(device.getTargetContext(), MainActivity.class));
+        Fixture site = new Fixture("/", "<html><body>Anubis<script>" +
+                "setTimeout(() => location.replace('/home'), 5000)</script></body></html>",
+                "/home", SITE + "<div class=\"b-content__inline_item\"><div class=\"b-content__inline_item-link\">" +
+                "<a href=\"/films/1.html\">Sample</a></div></div></body></html>");
+        device.runOnMainSync(() -> {
+            find(TextView.class, view -> "Обновить".contentEquals(String.valueOf(view.getContentDescription())))
+                    .performClick();
+            site.attach(find(WebView.class, view -> true));
+        });
+        await("verification page", 30, () -> shown(WebView.class, view -> true));
+        await("site page", 30, () -> site.opened);
+        awaitCovered("catalog", () -> shown(GridView.class, view -> ((GridView) view).getCount() == 1));
+    }
+
+    @Test public void keepsPlayerCoveredWhenAudioOpensAnotherPage() {
+        String player = "<div id=\"cdnplayer\" style=\"width:640px;height:360px\"></div>";
+        Fixture site = new Fixture("/title", "<html><body>" + player +
+                "<a class=\"b-translator__item active\">First</a>" +
+                "<a class=\"b-translator__item\" href=\"/dub\">Second</a></body></html>",
+                "/dub", SITE + player + "</body></html>");
+        launch(new Intent(device.getTargetContext(), PlayerActivity.class).putExtra("title", "Sample")
+                .putExtra("host", HOST).putExtra("url", HOST + "/title"));
+        device.runOnMainSync(() -> {
+            WebView web = find(WebView.class, view -> true);
+            site.attach(web);
+            web.loadUrl(HOST + "/title");
+        });
+        await("player controls", 60, () -> note("OK — пауза"));
+        // Start playback to remove the cover, then return to the menu.
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        press(KeyEvent.KEYCODE_BACK);
+        await("audio menu", 10, () -> shown(TextView.class, view -> "Озвучка".contentEquals(((TextView) view).getText())));
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("site page", 30, () -> site.opened);
+        // An impatient viewer presses OK while the page loads.
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        awaitCovered("player controls", () -> site.finished && note("OK — пауза"));
+    }
+
+    private void launch(Intent intent) {
+        device.setInTouchMode(false);
+        screen = device.startActivitySync(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    private android.content.SharedPreferences preferences() {
+        return device.getTargetContext().getSharedPreferences("MainActivity", Context.MODE_PRIVATE);
+    }
+
+    /** Answers two paths with fixtures, holds back an image so the second page stays unfinished, and passes events on. */
+    private static class Fixture extends WebViewClient {
+        private final String first, firstHtml, second, secondHtml;
+        private WebViewClient client;
+        volatile boolean opened, finished;
+
+        Fixture(String first, String firstHtml, String second, String secondHtml) {
+            this.first = first;
+            this.firstHtml = firstHtml;
+            this.second = second;
+            this.secondHtml = secondHtml;
+        }
+
+        void attach(WebView web) {
+            client = web.getWebViewClient();
+            web.setWebViewClient(this);
+        }
+
+        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            String path = request.getUrl().getPath();
+            if (first.equals(path)) return html(firstHtml);
+            if (second.equals(path)) return html(secondHtml);
+            if (!"/slow".equals(path)) return null;
+            return new WebResourceResponse("image/png", null, new InputStream() {
+                @Override public int read() {
+                    SystemClock.sleep(6000);
+                    return -1;
+                }
+            });
+        }
+
+        private static WebResourceResponse html(String text) {
+            return new WebResourceResponse("text/html", "UTF-8",
+                    new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return client.shouldOverrideUrlLoading(view, request);
+        }
+
+        @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+            client.onPageStarted(view, url, icon);
+            if (url.equals(HOST + second)) opened = true;
+        }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            client.onPageFinished(view, url);
+            if (url.equals(HOST + second)) finished = true;
+        }
+    }
+
+    private void press(int key) {
+        device.sendKeyDownUpSync(key);
+        SystemClock.sleep(700);
+    }
+
+    private boolean note(String text) {
+        return shown(TextView.class, view -> ((TextView) view).getText().toString().startsWith(text));
+    }
+
+    private boolean shown(Class<? extends View> type, java.util.function.Predicate<View> matches) {
+        boolean[] found = {false};
+        device.runOnMainSync(() -> found[0] = find(type, view -> view.isShown() && matches.test(view)) != null);
+        return found[0];
+    }
+
+    private View find(Class<? extends View> type, java.util.function.Predicate<View> matches, View view) {
+        if (type.isInstance(view) && matches.test(view)) return view;
+        if (view instanceof ViewGroup) {
+            for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
+                View match = find(type, matches, ((ViewGroup) view).getChildAt(i));
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    private <T extends View> T find(Class<T> type, java.util.function.Predicate<View> matches) {
+        return type.cast(find(type, matches, screen.getWindow().getDecorView()));
+    }
+
+    private void awaitCovered(String what, Check check) {
+        await(what, 40, () -> {
+            assertFalse("The site page is on screen", pageVisible());
+            return check.passes();
+        });
+    }
+
+    private boolean pageVisible() {
+        Bitmap shot = device.getUiAutomation().takeScreenshot();
+        if (shot == null) return false;
+        Bitmap pixels = shot.copy(Bitmap.Config.ARGB_8888, false);
+        int magenta = 0;
+        for (int row = 0; row < 90; row++) {
+            for (int column = 0; column < 160; column++) {
+                int color = pixels.getPixel(column * pixels.getWidth() / 160, row * pixels.getHeight() / 90);
+                // The player menu dims the page behind it.
+                if (Color.red(color) > 100 && Color.blue(color) > 100 && Color.green(color) < 40) magenta++;
+            }
+        }
+        return magenta > 2880;
+    }
+
+    private static void await(String what, int seconds, Check check) {
+        long deadline = SystemClock.elapsedRealtime() + seconds * 1000L;
+        while (!check.passes()) {
+            if (SystemClock.elapsedRealtime() >= deadline) fail("Timed out waiting for " + what);
+            SystemClock.sleep(100);
+        }
+    }
+}
