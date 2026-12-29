@@ -11,14 +11,4 @@ for clip in film:60 episode:30; do
     ffmpeg -loglevel error -y -i "$assets/clip.mp4" -t "${clip#*:}" -c copy -f hls -hls_time 6 \
         -hls_playlist_type vod -hls_segment_filename "$assets/${clip%:*}-%02d.ts" "$assets/${clip%:*}.m3u8"
 done
-adb logcat -c || true
-gradle :app:connectedDebugAndroidTest && result=0 || result=$?
-adb logcat -d -v raw -s LoadTiming:I | grep -v '^-' | sed 's/^/::notice::/'
-gradle :app:installDebug -q
-for i in 1 2 3 4; do
-    adb shell am force-stop tv.rezka.client
-    sleep 2
-    echo "::notice::cold start $(adb shell am start -W -n tv.rezka.client/.MainActivity | grep TotalTime)"
-    sleep 3
-done
-exit $result
+gradle :app:connectedDebugAndroidTest

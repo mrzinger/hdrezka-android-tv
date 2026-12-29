@@ -41,6 +41,7 @@ public class SitePageTest {
     @After public void close() {
         if (screen != null) device.runOnMainSync(screen::finish);
         preferences().edit().clear().commit();
+        device.getTargetContext().getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit();
     }
 
     @Test public void keepsCatalogCoveredAfterVerification() {
@@ -77,7 +78,7 @@ public class SitePageTest {
         site = new Fixture("/title", "<html><body>" + player +
                 "<a class=\"b-translator__item active\">First</a>" +
                 "<a class=\"b-translator__item\" href=\"/dub\">Second</a></body></html>",
-                "/dub", SITE + player + "</body></html>");
+                "/dub", SITE + "<script src=\"/slow.js\"></script>" + player + "</body></html>");
         launch(new Intent(device.getTargetContext(), PlayerActivity.class).putExtra("title", "Sample")
                 .putExtra("host", HOST).putExtra("url", HOST + "/title"));
         device.runOnMainSync(() -> {
@@ -134,7 +135,6 @@ public class SitePageTest {
         });
         await("player controls", 30, () -> note("OK — пауза"));
         assertFalse("The player waited for the image. " + site.events, site.finished);
-        device.getTargetContext().getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit();
     }
 
     private void launch(Intent intent) {
@@ -146,7 +146,7 @@ public class SitePageTest {
         return device.getTargetContext().getSharedPreferences("MainActivity", Context.MODE_PRIVATE);
     }
 
-    /** Answers two paths with fixtures, holds back an image so the second page stays unfinished, and passes events on. */
+    /** Answers two paths with fixtures, holds back an image or script so the second page stays unfinished, and passes events on. */
     private static class Fixture extends WebViewClient {
         private final String first, firstHtml, second, secondHtml;
         private WebViewClient client;
