@@ -37,10 +37,7 @@ public class MainActivity extends Activity {
     private LinearLayout menu;
     private boolean wide;
     private SharedPreferences prefs;
-    private final Runnable pageTimeout = () -> {
-        if (browser != null && browser.getVisibility() != View.VISIBLE)
-            fail("Нет ответа. Обновите страницу или измените адрес.");
-    };
+    private int generation;
     private FrameLayout content;
     private AppUpdater updater;
 
@@ -516,6 +513,7 @@ public class MainActivity extends Activity {
     private void load(Place target) {
         String url = target.url;
         if (BOOKMARKS.equals(url)) {
+            generation++;
             disposeBrowser();
             place = target;
             current = url;
@@ -528,6 +526,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!host.equals(Site.origin(url))) return;
+        int token = ++generation;
         disposeBrowser();
         place = target;
         current = url;
@@ -566,14 +565,6 @@ public class MainActivity extends Activity {
                 lastGate = "";
                 navigation++;
                 httpError = 0;
-                // The site opens the requested page after its verification. Read it behind the catalog.
-                if (view == browser && view.getVisibility() == View.VISIBLE) {
-                    refresh.requestFocus();
-                    grid.setVisibility(View.VISIBLE);
-                    view.setVisibility(View.INVISIBLE);
-                    status.setText("Загрузка…   " + host);
-                    awaitPage();
-                }
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -648,12 +639,10 @@ public class MainActivity extends Activity {
             }
         });
         browser.loadUrl(url);
-        awaitPage();
-    }
-
-    private void awaitPage() {
-        status.removeCallbacks(pageTimeout);
-        status.postDelayed(pageTimeout, 45000);
+        status.postDelayed(() -> {
+            if (token == generation && browser != null && browser.getVisibility() != View.VISIBLE)
+                fail("Нет ответа. Обновите страницу или измените адрес.");
+        }, 45000);
     }
 
     private void fail(String message) {
@@ -719,7 +708,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        status.removeCallbacks(pageTimeout);
+        generation++;
         disposeBrowser();
         updater.close();
         downloads.shutdownNow();

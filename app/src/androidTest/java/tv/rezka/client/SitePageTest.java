@@ -54,7 +54,7 @@ public class SitePageTest {
         });
         await("verification page", 30, () -> shown(WebView.class, view -> true));
         await("site page", 30, () -> site.opened);
-        awaitCovered("catalog", () -> shown(GridView.class, view -> ((GridView) view).getCount() == 1));
+        awaitCovered("catalog", site, () -> shown(GridView.class, view -> ((GridView) view).getCount() == 1));
     }
 
     @Test public void keepsPlayerCoveredWhenAudioOpensAnotherPage() {
@@ -81,10 +81,11 @@ public class SitePageTest {
         press(KeyEvent.KEYCODE_DPAD_DOWN);
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         await("site page", 30, () -> site.opened);
+        assertFalse("The site page is on screen. " + site.events, pageVisible());
         // An impatient viewer presses OK while the page loads.
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         press(KeyEvent.KEYCODE_DPAD_CENTER);
-        awaitCovered("player controls", () -> site.finished && note("OK — пауза"));
+        awaitCovered("player controls", site, () -> site.finished && note("OK — пауза"));
     }
 
     private void launch(Intent intent) {
@@ -101,6 +102,12 @@ public class SitePageTest {
         private final String first, firstHtml, second, secondHtml;
         private WebViewClient client;
         volatile boolean opened, finished;
+        final StringBuffer events = new StringBuffer();
+        private final long start = SystemClock.elapsedRealtime();
+
+        void log(String event) {
+            events.append(SystemClock.elapsedRealtime() - start).append(' ').append(event).append("; ");
+        }
 
         Fixture(String first, String firstHtml, String second, String secondHtml) {
             this.first = first;
@@ -116,6 +123,7 @@ public class SitePageTest {
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             String path = request.getUrl().getPath();
+            log("request " + path);
             if (first.equals(path)) return html(firstHtml);
             if (second.equals(path)) return html(secondHtml);
             if (!"/slow".equals(path)) return null;
@@ -137,11 +145,13 @@ public class SitePageTest {
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+            log("started " + url);
             client.onPageStarted(view, url, icon);
             if (url.equals(HOST + second)) opened = true;
         }
 
         @Override public void onPageFinished(WebView view, String url) {
+            log("finished " + url);
             client.onPageFinished(view, url);
             if (url.equals(HOST + second)) finished = true;
         }
@@ -177,11 +187,16 @@ public class SitePageTest {
         return type.cast(find(type, matches, screen.getWindow().getDecorView()));
     }
 
-    private void awaitCovered(String what, Check check) {
+    private void awaitCovered(String what, Fixture site, Check check) {
+        int[] loading = {0};
         await(what, 40, () -> {
-            assertFalse("The site page is on screen", pageVisible());
+            boolean visible = pageVisible();
+            site.log(visible ? "page visible" : "covered");
+            assertFalse("The site page is on screen. " + site.events, visible);
+            if (!site.finished) loading[0]++;
             return check.passes();
         });
+        assertTrue("The page finished too early to check. " + site.events, loading[0] > 2);
     }
 
     private boolean pageVisible() {
