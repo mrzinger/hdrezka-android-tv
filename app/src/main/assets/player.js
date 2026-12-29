@@ -48,6 +48,13 @@
         '#cdnplayer [data-quality], #player [data-quality], .b-quality__item, .pjs-quality-item'
     ];
     const QUALITY = 3;
+    // Attributes that tell options apart. Two audio tracks can share a name.
+    const identity = [['translator_id', 'camrip', 'ads', 'director'], ['tab_id'], ['episode_id', 'season_id'], []];
+    function optionKey(group, node, label) {
+        const data = node.dataset || {};
+        const names = identity[group];
+        return data[names[0]] ? names.map(name => data[name] || '').join('/') : label.replace(/\s+/g, ' ');
+    }
     const paidLabel = /premium|премиум|преміум|подписк|підписк|pjs-prem-|prem-icon/i;
     function pageOptions(group) {
         let nodes = Array.from(document.querySelectorAll(selectors[group]));
@@ -61,7 +68,7 @@
             const locked = !!n.closest(paid) || !!n.querySelector(paid) || paidLabel.test(label);
             if (locked) n.classList.add('tv-paid');
             else n.classList.remove('tv-paid');
-            return {label, locked, active: n.classList.contains('active') || n.classList.contains('selected'),
+            return {label, locked, key: optionKey(group, n, label), active: n.classList.contains('active') || n.classList.contains('selected'),
                 node: n, pick: () => n.click()};
         });
     }
@@ -118,8 +125,11 @@
     let appPlays = false, waiting = null, resolved = null, deadline = null;
     const SOURCE_TIMEOUT = 10000;
     const playlists = [], lengths = new Map();
+    // When the site last asked for the episodes or stream of a choice.
+    let requested = -1;
     if (typeof PerformanceObserver === 'function') {
         new PerformanceObserver(list => list.getEntries().forEach(entry => {
+            if (/^https:\/\/[^/]+\/ajax\/get_cdn/i.test(entry.name)) requested = entry.startTime;
             if (!/^https:[^?#]*\.m3u8([?#]|$)/i.test(entry.name)) return;
             playlists.push({url: entry.name, time: entry.startTime});
             if (playlists.length > 50) playlists.shift();
@@ -181,6 +191,76 @@
         if (!video.paused) video.pause();
         return {url};
     }
+    // The app sets the options to return to before it installs this script. The site can load episodes
+    // and streams after each choice, so later choices wait and are checked again.
+    const PICK_TIMEOUT = 8000, SEASON_WAIT = 1500, STABLE = 700;
+    let restore = null;
+    if (Array.isArray(window.rezkaRestore)) {
+        restore = {keys: window.rezkaRestore.slice(0, QUALITY), tries: [0, 0, 0], group: -1, node: null,
+            waited: 0, stable: 0, src: '', from: '', since: 0, time: performance.now()};
+    }
+    function activeKeys() {
+        return [0, 1, 2].map(group => {
+            const item = pageOptions(group).find(item => item.active);
+            return item ? item.key : '';
+        });
+    }
+    // Moves towards the saved options and returns whether it is still working.
+    function restoring() {
+        if (!restore) return false;
+        const now = performance.now();
+        // Time spent away from the title screen does not count.
+        const elapsed = Math.min(now - restore.time, 1000);
+        restore.time = now;
+        restore.waited += elapsed;
+        const src = mediaSrc(selectVideo(stage()));
+        restore.stable = src === restore.src ? restore.stable + elapsed : 0;
+        restore.src = src;
+        const loaded = restore.group < 0 || restore.waited >= PICK_TIMEOUT ||
+            ((src !== restore.from || requested >= restore.since) && restore.stable >= STABLE);
+        if (restore.group === 0 && !loaded) return true;
+        const active = activeKeys();
+        const group = restore.keys.findIndex((key, i) => key && key !== active[i]);
+        if (group < 0) {
+            if (loaded) restore = null;
+            return !!restore;
+        }
+        if (restore.group === 1 && group === 2 && !loaded && restore.waited < SEASON_WAIT) return true;
+        const item = free(pageOptions(group)).find(item => item.key === restore.keys[group]);
+        if (item ? item.node === restore.node && !loaded : !loaded) return true;
+        if (!item || restore.tries[group] >= 2) {
+            // An episode number means nothing without its season.
+            restore.keys[group] = '';
+            if (group === 1) restore.keys[2] = '';
+            return true;
+        }
+        restore.tries[group]++;
+        Object.assign(restore, {group, node: item.node, waited: 0, stable: 0, from: src, since: now});
+        expectSource();
+        item.pick();
+        return true;
+    }
+
+    // The position to continue from once the video that belongs to it has loaded.
+    let startAt = 0;
+    // The source playing when another audio track was chosen. The position is meant for the next one.
+    let leaving = '';
+    function continueFrom(video) {
+        // An advertisement in the same player is shorter.
+        if (!startAt || (leaving && mediaSrc(video) === leaving) || !(video.readyState >= 1) || !(video.duration > startAt)) return false;
+        if (video.currentTime < startAt) video.currentTime = startAt;
+        return true;
+    }
+    function progress(video) {
+        // Right after a choice the previous video is still there.
+        const old = !!waiting && mediaSrc(video) === waiting.src && performance.now() - waiting.since < SOURCE_TIMEOUT;
+        const pending = leaving && mediaSrc(video) === leaving ? 0 : startAt;
+        return {
+            restoring: !!restore, keys: activeKeys(),
+            position: old || !video ? 0 : pending || video.currentTime,
+            duration: !old && video && Number.isFinite(video.duration) ? video.duration : 0
+        };
+    }
     let preferred, lastChoice;
     const switching = [];
     // The site can briefly keep the paid translation's qualities after a free one is selected.
@@ -188,6 +268,7 @@
     let paidSince = null;
     // Returns whether playback may start. A false result can also mean a free option is still loading.
     function prepare() {
+        if (restoring()) return false;
         const state = selectFree();
         if (state !== 'paid') paidSince = null;
         else if (paidSince === null) paidSince = Date.now();
@@ -292,7 +373,12 @@
             box.contains(event.target) && event.target.matches('video')) {
             displayVideo(event.target);
             if (!prepare() || appPlays) event.target.pause();
+            else if (continueFrom(event.target)) startAt = 0;
         }
+    }, true);
+    document.addEventListener('loadedmetadata', event => {
+        const box = stage();
+        if (box && box.contains(event.target) && event.target.matches('video')) continueFrom(event.target);
     }, true);
     function readDetails(doc) {
         const lines = [];
@@ -393,6 +479,7 @@
             const video = selectVideo(box);
             return video ? playback(video) : null;
         }
+        if (action === 'progress') return progress(selectVideo(box));
         if (action === 'hasFrame') {
             const video = selectVideo(box);
             return video ? hasFrame(video) : null;
@@ -403,6 +490,8 @@
         document.documentElement.classList.toggle('tv-mode', action !== 'page');
         if (action === 'page') {
             appPlays = false;
+            restore = null;
+            startAt = 0;
             displayVideo(null);
             if (box) box.scrollIntoView({block:'center'});
             return;
@@ -412,12 +501,19 @@
         if (action === 'pick') {
             const item = options(group)[index];
             if (item) {
+                restore = null;
+                if (group !== QUALITY) startAt = 0;
+                const playing = selectVideo(box);
+                if (group === 0 && !item.active && playing) {
+                    startAt = playing.currentTime;
+                    leaving = mediaSrc(playing);
+                }
                 if (!item.active) expectSource();
                 try { item.pick(); } catch (_) { return false; }
                 if (group === QUALITY) preferred = item.label;
                 lastChoice = null;
             }
-            return !!item;
+            return !!item && (item.key || true);
         }
         const video = selectVideo(box);
         if (action === 'source') return source(video);
@@ -430,7 +526,7 @@
             const selected = selection(groups);
             const region = regionBlocked(box, video);
             return {
-                ready: !!box && !blocked && !region, blocked, paidOnly: paidOnly(), regionBlocked: region,
+                ready: !!box && !blocked && !region, blocked, restoring: !!restore, keys: activeKeys(), paidOnly: paidOnly(), regionBlocked: region,
                 groups: groups.map(items => items.length), selected,
                 episodeLabel: blocked ? '' : episodeLabel(selected),
                 hasFrame: hasFrame(video),
@@ -441,17 +537,22 @@
             };
         }
         if (blocked) return 'blocked';
+        // Kept even if the video has no address yet: the site can add one when playback starts.
+        if (group > 0 && (action === 'play' || action === 'toggle')) {
+            startAt = group;
+            leaving = '';
+        }
         if (!video) return false;
         if (action === 'seek') {
             if (!Number.isFinite(video.duration) || video.duration <= 0) return false;
+            startAt = 0;
             video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + group));
         } else if (action === 'pause' || (action === 'toggle' && !video.paused)) {
             video.pause();
         } else if (video.currentSrc || video.src) {
-            // Continue from where the app's own player stopped.
-            if (group > 0) {
-                if (video.readyState >= 1) video.currentTime = group;
-                else video.addEventListener('loadedmetadata', () => { video.currentTime = group; }, {once: true});
+            if (group > 0 && video.readyState >= 1 && video.duration > group) {
+                video.currentTime = group;
+                startAt = 0;
             }
             appPlays = false;
             video.play().catch(() => {});

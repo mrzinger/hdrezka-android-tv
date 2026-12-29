@@ -1,6 +1,7 @@
 package tv.rezka.client;
 
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 
 import android.app.Instrumentation;
 import android.content.Intent;
@@ -41,7 +42,7 @@ import org.junit.Test;
 public class PlaybackTest {
     private static final String PAGE = "https://fixture.invalid/test";
     private static final String STATE = "(()=>{const v=document.querySelector('video');return v&&{" +
-            "time:v.currentTime,paused:v.paused,frames:v.webkitDecodedFrameCount,error:v.error&&v.error.code}})()";
+            "time:v.currentTime,paused:v.paused,frames:v.webkitDecodedFrameCount,error:v.error&&v.error.code,episode:v.src.split('#')[1]}})()";
     private final Instrumentation device = InstrumentationRegistry.getInstrumentation();
     private PlayerActivity player;
     private WebView web;
@@ -58,6 +59,8 @@ public class PlaybackTest {
             while ((length = in.read(buffer)) != -1) bytes.write(buffer, 0, length);
         }
         clip = bytes.toByteArray();
+        if (!"resume".equals(argument("phase")))
+            device.getTargetContext().getSharedPreferences("progress", 0).edit().clear().commit();
     }
 
     private void open(boolean own, String video, String options) throws Exception {
@@ -77,8 +80,13 @@ public class PlaybackTest {
         await("player controls", 60, () -> showing("OK — пауза"));
     }
 
+    private static String argument(String name) {
+        return InstrumentationRegistry.getArguments().getString(name, "");
+    }
+
     @After public void close() {
-        if (player != null) device.runOnMainSync(player::finish);
+        // The first half of the restart test leaves the video playing until the process is killed.
+        if (player != null && !"watch".equals(argument("phase"))) device.runOnMainSync(player::finish);
         VideoPlayer.testSource = null;
     }
 
@@ -168,6 +176,115 @@ public class PlaybackTest {
         await("fallback label", 10, () -> showing("Плеер: сайта (резервный)"));
         assertTrue("Preference kept", device.getTargetContext()
                 .getSharedPreferences("player", 0).getBoolean("own", false));
+    }
+
+    /**
+     * A series with two tracks, seasons and episodes. Choosing a track loads the first episode after a
+     * while, as on the site. The second episode of season 2 has its own stream in the app's player.
+     */
+    private void openSeries(boolean own) throws Exception {
+        if (own) serveAssets();
+        String first = own ? "https://fixture.invalid/film.m3u8"
+                : "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP);
+        open(own, first,
+                "<ul id=\"translators-list\"><li class=\"b-translator__item active\" data-translator_id=\"10\">Первая</li>" +
+                "<li class=\"b-translator__item\" data-translator_id=\"20\">Вторая</li></ul>" +
+                "<ul id=\"simple-seasons-tabs\"></ul><div id=\"simple-episodes-tabs\"></div><script>" +
+                "const video=document.querySelector('video'),first=video.src,own=" + own + ";" +
+                "const mark=(item)=>{for(const other of item.parentNode.children)other.classList.toggle('active',other===item)};" +
+                "const play=(season,episode)=>{video.src=own?'https://fixture.invalid/'+" +
+                "(season==2&&episode==2?'episode':'film')+'.m3u8?'+season+'-'+episode:first+'#'+season+'-'+episode};" +
+                "const add=(list,text,data,click)=>{const li=document.createElement('li');li.textContent=text;" +
+                "Object.assign(li.dataset,data);li.onclick=()=>{mark(li);click()};list.append(li);return li};" +
+                "const episodes=season=>{const list=document.createElement('ul');" +
+                "list.className='b-simple_episodes__list active';" +
+                "document.getElementById('simple-episodes-tabs').replaceChildren(list);" +
+                "for(const n of [1,2])add(list,n+' серия',{season_id:season,episode_id:n},()=>play(season,n));mark(list.children[0])};" +
+                "const seasons=()=>{const list=document.getElementById('simple-seasons-tabs');list.replaceChildren();" +
+                "for(const n of [1,2])add(list,n+' сезон',{tab_id:n},()=>{episodes(n);play(n,1)});mark(list.children[0]);episodes(1)};" +
+                "for(const li of document.querySelectorAll('.b-translator__item'))li.onclick=()=>{mark(li);" +
+                "setTimeout(()=>{seasons();play(1,1)},1500)};seasons()</script>");
+    }
+
+    /** Opens the menu at the given number of steps from the first button and picks the next option. */
+    private void chooseNext(int steps) {
+        for (int i = 0; i < steps; i++) press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        SystemClock.sleep(1500);
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+    }
+
+    private double position(boolean own) throws Exception {
+        if (!own) return playing(0) ? state().getDouble("time") : -1;
+        JSONObject state = own();
+        return ownPlaying(state, 0) ? state.getDouble("position") : -1;
+    }
+
+    /** tests/playback.sh runs this in one process and the next test in another. */
+    @Test public void watchesSeriesUntilKilled() throws Exception {
+        assumeTrue("watch".equals(argument("phase")));
+        boolean own = "own".equals(argument("player"));
+        openSeries(own);
+        chooseNext(2);
+        await("second track", 10, () -> showing("Озвучка: Вторая"));
+        SystemClock.sleep(2500);
+        chooseNext(3);
+        await("second season", 10, () -> showing("Сезон 2"));
+        chooseNext(4);
+        await("second episode", 10, () -> showing("Серия 2"));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("playback", 40, () -> position(own) > 1);
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        await("ten-second seek", 15, () -> position(own) > 11);
+        // The app saves the position every five seconds.
+        SystemClock.sleep(6000);
+        double reached = position(own);
+        assertTrue("Still playing", reached > 11);
+        device.getTargetContext().getSharedPreferences("test", 0).edit().putFloat("reached", (float) reached).commit();
+    }
+
+    @Test public void resumesSeriesAfterRestart() throws Exception {
+        assumeTrue("resume".equals(argument("phase")));
+        boolean own = "own".equals(argument("player"));
+        float reached = device.getTargetContext().getSharedPreferences("test", 0).getFloat("reached", 0);
+        assertTrue("First half ran", reached > 11);
+        openSeries(own);
+        await("saved track", 30, () -> showing("Озвучка: Вторая"));
+        await("saved season", 10, () -> showing("Сезон 2"));
+        await("saved episode", 10, () -> showing("Серия 2"));
+        await("continue button", 30, () -> showing("Продолжить"));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        double[] start = {-1};
+        await("playback", 40, () -> (start[0] = position(own)) > 0);
+        Log.i("PlaybackTest", "Reached " + reached + ", continued at " + start[0]);
+        assertEquals("Position after restart", reached, start[0], 8);
+        await("visible picture", 15, this::pictureVisible);
+        if (own) assertEquals("Stream of the saved episode", 30, own().getDouble("duration"), 1);
+        else assertEquals("Video of the saved episode", "2-2", state().getString("episode"));
+    }
+
+    @Test public void reopensFilmWhereItStopped() throws Exception {
+        String film = "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP);
+        open(false, film, "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("playback", 30, () -> playing(1));
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        await("ten-second seek", 7, () -> playing(11));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("pause", 10, () -> state().getBoolean("paused"));
+        double paused = state().getDouble("time");
+        await("paused menu", 10, () -> showing("Пауза"));
+        device.runOnMainSync(player::finish);
+        SystemClock.sleep(1500);
+
+        open(false, film, "");
+        await("continue button", 10, () -> showing("Продолжить"));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        double[] start = {-1};
+        await("playback", 30, () -> (start[0] = position(false)) > 0);
+        assertEquals("Position after reopening", paused, start[0], 5);
+        await("visible picture", 15, this::pictureVisible);
     }
 
     @Test public void playsPausesSeeksAndResumes() throws Exception {
