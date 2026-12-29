@@ -22,12 +22,16 @@ run() {
     adb logcat -d -t 400
     return 1
 }
-for player in site own; do
+failed=0
+for player in site site site site site site site site own own; do
     adb logcat -c
-    run watchesSeriesUntilKilled watch "$player"
+    adb shell pm clear tv.rezka.client
+    run watchesSeriesUntilKilled watch "$player" || { failed=$((failed+1)); continue; }
     adb shell am force-stop tv.rezka.client
-    run resumesSeriesAfterRestart resume "$player"
+    run resumesSeriesAfterRestart resume "$player" || { failed=$((failed+1)); continue; }
     adb logcat -d -s PlaybackTest | grep 'continued at'
 done
+echo "Restart test failures: $failed"
+[ $failed = 0 ]
 adb uninstall tv.rezka.client.test
 adb uninstall tv.rezka.client
