@@ -14,7 +14,7 @@ public class PlayerActivity extends Activity {
     private static final String PLAYBACK_HINT = "OK — пауза    ← → — 10 секунд    ↑ ↓ — громкость    Назад — меню";
     private static final String LOADING_HINT = "Загрузка плеера…";
     private static final String PAUSED_HINT = "OK — выбрать    ← → — меню    ↑ ↓ — громкость";
-    private static final String DETAILS_HINT = "↑ ↓ — листать    ← → — меню    OK или Назад — скрыть";
+    private static final String DETAILS_HINT = "↑ ↓ — листать    ← → — меню    OK  или  Назад — скрыть";
     private WebView web;
     private LinearLayout loading;
     private TextView episodeLabel, panelEpisode;
@@ -364,9 +364,11 @@ public class PlayerActivity extends Activity {
                 (detailsScroll.canScrollVertically(-1) || detailsScroll.canScrollVertically(1));
     }
 
+    private void showHint(String hint) { note.setText(Hint.of(this, hint)); }
+
     private void updateDetailsHint() {
-        if (scrollingDetails() && ready) note.setText(DETAILS_HINT);
-        else if (DETAILS_HINT.contentEquals(note.getText())) note.setText(pausedMenu ? PAUSED_HINT : PLAYBACK_HINT);
+        if (scrollingDetails() && ready) showHint(DETAILS_HINT);
+        else if (DETAILS_HINT.contentEquals(note.getText())) showHint(pausedMenu ? PAUSED_HINT : PLAYBACK_HINT);
     }
 
     private void hideDetails() {
@@ -410,7 +412,7 @@ public class PlayerActivity extends Activity {
         body.addView(detailText("Загрузка…", 17, Color.WHITE));
         body.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             boolean overflow = body.getHeight() > scroll.getHeight();
-            heading.setText(overflow ? "ИНФОРМАЦИЯ   ↑ ↓" : "ИНФОРМАЦИЯ");
+            heading.setText(Hint.of(this, overflow ? "ИНФОРМАЦИЯ   ↑ ↓" : "ИНФОРМАЦИЯ"));
             updateDetailsHint();
         });
         readDetails(scroll, body, 40);
@@ -647,7 +649,7 @@ public class PlayerActivity extends Activity {
         panel.setVisibility(View.VISIBLE);
         panel.bringToFront();
         volumeLabel.bringToFront();
-        note.setText(paused ? PAUSED_HINT : PLAYBACK_HINT);
+        showHint(paused ? PAUSED_HINT : PLAYBACK_HINT);
         play.requestFocus();
         refreshPanel();
     }
@@ -678,7 +680,7 @@ public class PlayerActivity extends Activity {
                 int elapsed = state.optInt("position");
                 if (pausedMenu && (!found || state.optBoolean("playing"))) {
                     pausedMenu = false;
-                    note.setText(PLAYBACK_HINT);
+                    showHint(PLAYBACK_HINT);
                 }
                 panelTimeline.update(state, pausedMenu);
                 play.setText(state.optBoolean("playing") ? "К видео" :
@@ -686,7 +688,7 @@ public class PlayerActivity extends Activity {
                 if (found != ready) {
                     ready = found;
                     if (ready) {
-                        note.setText(scrollingDetails() ? DETAILS_HINT : PLAYBACK_HINT);
+                        showHint(scrollingDetails() ? DETAILS_HINT : PLAYBACK_HINT);
                         if (detailsOverlay == null) play.requestFocus();
                     }
                 }
@@ -750,7 +752,7 @@ public class PlayerActivity extends Activity {
                                 if ("true".equals(picked) && episode) {
                                     pausedMenu = false;
                                     showPoster();
-                                    note.setText(PLAYBACK_HINT);
+                                    showHint(PLAYBACK_HINT);
                                     refreshPanel();
                                     return;
                                 }
