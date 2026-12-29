@@ -33,6 +33,7 @@ public class SitePageTest {
     private final Instrumentation device = InstrumentationRegistry.getInstrumentation();
     private Activity screen;
     private Fixture site;
+    private int magenta;
 
     private interface Check { boolean passes(); }
 
@@ -51,11 +52,15 @@ public class SitePageTest {
         device.runOnMainSync(() -> {
             find(TextView.class, view -> "Обновить".contentEquals(String.valueOf(view.getContentDescription())))
                     .performClick();
-            site.attach(find(WebView.class, view -> true));
+            WebView web = find(WebView.class, view -> true);
+            site.attach(web);
+            // The first request may already have missed the fixture.
+            web.loadUrl(HOST + "/");
         });
         await("verification page", 30, () -> shown(WebView.class, view -> true));
         await("site page", 30, () -> site.opened);
         awaitCovered("catalog", () -> shown(GridView.class, view -> ((GridView) view).getCount() == 1));
+        fail("TEMPORARY " + trace());
     }
 
     @Test public void keepsPlayerCoveredWhenAudioOpensAnotherPage() {
@@ -102,7 +107,7 @@ public class SitePageTest {
     private static class Fixture extends WebViewClient {
         private final String first, firstHtml, second, secondHtml;
         private WebViewClient client;
-        volatile boolean opened, finished;
+        volatile boolean served, opened, finished;
         final StringBuffer events = new StringBuffer();
         private final long start = SystemClock.elapsedRealtime();
 
@@ -125,7 +130,10 @@ public class SitePageTest {
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             String path = request.getUrl().getPath();
             log("request " + path);
-            if (first.equals(path)) return html(firstHtml);
+            if (first.equals(path)) {
+                served = true;
+                return html(firstHtml);
+            }
             if (second.equals(path)) return html(secondHtml);
             if (!"/slow".equals(path)) return null;
             return new WebResourceResponse("image/png", null, new InputStream() {
@@ -153,6 +161,7 @@ public class SitePageTest {
 
         @Override public void onPageFinished(WebView view, String url) {
             log("finished " + url);
+            if (!served) return;
             client.onPageFinished(view, url);
             if (url.equals(HOST + second)) finished = true;
         }
@@ -201,7 +210,9 @@ public class SitePageTest {
         int[] loading = {0};
         await(what, 40, () -> {
             boolean visible = pageVisible();
-            site.log(visible ? "page visible" : "covered");
+            boolean[] web = {false};
+            device.runOnMainSync(() -> web[0] = find(WebView.class, View::isShown) != null);
+            site.log((visible ? "page visible " : "covered ") + magenta + " web " + web[0]);
             assertFalse("The site page is on screen. " + trace(), visible);
             if (!site.finished) loading[0]++;
             return check.passes();
@@ -213,7 +224,7 @@ public class SitePageTest {
         Bitmap shot = device.getUiAutomation().takeScreenshot();
         if (shot == null) return false;
         Bitmap pixels = shot.copy(Bitmap.Config.ARGB_8888, false);
-        int magenta = 0;
+        magenta = 0;
         for (int row = 0; row < 90; row++) {
             for (int column = 0; column < 160; column++) {
                 int color = pixels.getPixel(column * pixels.getWidth() / 160, row * pixels.getHeight() / 90);
