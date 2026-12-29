@@ -200,6 +200,26 @@ async function checkPlayer() {
     if (tv('status').hasFrame !== false) throw Error('keep film poster before playback');
     video.paused = false;
     video.readyState = 1;
+    const makeNode = document.createElement;
+    let readable = true, added = null;
+    document.body = {appendChild: node => { added = node; }};
+    document.createElement = () => ({
+        getContext: () => ({drawImage() {}}), remove() { added = null; },
+        toDataURL() { if (!readable) throw Error('tainted'); return 'data:image/jpeg;base64,AA=='; }
+    });
+    const size = video.videoWidth, state = video.readyState;
+    video.videoWidth = 3840; video.videoHeight = 2160; video.readyState = 4;
+    if (tv('frame') !== 'data:image/jpeg;base64,AA==' || added) throw Error('return the last frame');
+    readable = false;
+    if (tv('frame') !== null || added.className !== 'tv-still' || added.width !== 1920 || added.height !== 1080)
+        throw Error('keep an unreadable frame on the page');
+    tv('page');
+    if (added) throw Error('remove the frame from the site page');
+    video.readyState = 0;
+    if (tv('frame') !== null || added) throw Error('no frame before the video loads');
+    video.videoWidth = size; video.readyState = state;
+    document.createElement = makeNode;
+    tv('status');
     if (tv('hasFrame') !== false) throw Error('keep film poster while buffering');
     if (tv('playback').buffering !== true) throw Error('buffering before first frame');
     video.readyState = 3;

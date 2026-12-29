@@ -29,6 +29,11 @@
             max-height:none!important; max-width:none!important; margin:0!important;
             transform:none!important; object-fit:contain!important; opacity:1!important;
             z-index:2147483647!important; background:#000!important
+        }
+        html.tv-mode canvas.tv-still {
+            visibility:visible!important; position:fixed!important; top:0!important; left:0!important;
+            width:100vw!important; height:100vh!important; object-fit:contain!important;
+            z-index:2147483647!important; background:#000!important
         }`;
     document.head.appendChild(style);
 
@@ -332,6 +337,33 @@
         return !!video && !video.paused && video.readyState >= 3 &&
             video.videoWidth > 0 && video.currentTime > 0;
     }
+    // The app covers the player with the last frame while another audio track or quality loads.
+    let still = null;
+    function dropStill() {
+        if (still) still.canvas.remove();
+        still = null;
+    }
+    // Returns the frame as an image. The browser doesn't let scripts read a video from another
+    // site, so that frame stays on top of the page instead, and null is returned.
+    function captureFrame(video) {
+        dropStill();
+        if (!video || video.readyState < 2 || !video.videoWidth) return null;
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, 1920 / video.videoWidth);
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        try { return canvas.toDataURL('image/jpeg', 0.9); } catch (_) {
+            canvas.className = 'tv-still';
+            document.body.appendChild(canvas);
+            still = {canvas, picked: false};
+            return null;
+        }
+    }
+    document.addEventListener('timeupdate', event => {
+        if (still && still.picked && !pending && event.target === selectVideo(stage()) && hasFrame(event.target))
+            dropStill();
+    }, true);
     function displayVideo(video) {
         if (picture === video) return;
         if (picture) picture.classList.remove('tv-picture');
@@ -454,12 +486,14 @@
             const video = selectVideo(box);
             return video ? hasFrame(video) : null;
         }
+        if (action === 'frame') return captureFrame(selectVideo(box));
         if (previous && previous !== box) previous.classList.remove('tv-stage');
         previous = box;
         if (box) box.classList.add('tv-stage');
         document.documentElement.classList.toggle('tv-mode', action !== 'page');
         if (action === 'page') {
             appPlays = false;
+            dropStill();
             displayVideo(null);
             if (box) box.scrollIntoView({block:'center'});
             return;
@@ -470,6 +504,8 @@
             const item = options(group)[index];
             if (item) {
                 const video = selectVideo(box);
+                if (group === 1 || group === 2) dropStill();
+                if (still) still.picked = true;
                 if (!item.active) {
                     expectSource();
                     if (video) pending = {group, label: item.label, video, source: video.currentSrc};
