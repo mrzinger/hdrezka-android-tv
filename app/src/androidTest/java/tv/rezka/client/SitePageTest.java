@@ -33,8 +33,6 @@ public class SitePageTest {
     private final Instrumentation device = InstrumentationRegistry.getInstrumentation();
     private Activity screen;
     private Fixture site;
-    private int magenta, samples;
-    private String colors = "";
 
     private interface Check { boolean passes(); }
 
@@ -61,7 +59,6 @@ public class SitePageTest {
         await("verification page", 30, () -> shown(WebView.class, view -> true));
         await("site page", 30, () -> site.opened);
         awaitCovered("catalog", () -> shown(GridView.class, view -> ((GridView) view).getCount() == 1));
-        fail("TEMPORARY " + trace());
     }
 
     @Test public void keepsPlayerCoveredWhenAudioOpensAnotherPage() {
@@ -211,17 +208,7 @@ public class SitePageTest {
         int[] loading = {0};
         await(what, 40, () -> {
             boolean visible = pageVisible();
-            boolean[] web = {false};
-            device.runOnMainSync(() -> web[0] = find(WebView.class, View::isShown) != null);
-            if (samples++ % 12 == 6) device.runOnMainSync(() -> {
-                WebView view = find(WebView.class, found -> true);
-                if (view == null) return;
-                site.log("size " + view.getWidth() + "x" + view.getHeight() + " progress " + view.getProgress());
-                view.evaluateJavascript("JSON.stringify([location.pathname,document.visibilityState,document.readyState," +
-                        "innerWidth,innerHeight,document.body&&document.body.innerHTML.length,performance.getEntriesByType('paint').map(e=>e.name+e.startTime)])",
-                        result -> site.log("js " + result));
-            });
-            site.log((visible ? "page visible " : "covered ") + magenta + " web " + web[0] + " " + colors);
+            site.log(visible ? "page visible" : "covered");
             assertFalse("The site page is on screen. " + trace(), visible);
             if (!site.finished) loading[0]++;
             return check.passes();
@@ -233,15 +220,12 @@ public class SitePageTest {
         Bitmap shot = device.getUiAutomation().takeScreenshot();
         if (shot == null) return false;
         Bitmap pixels = shot.copy(Bitmap.Config.ARGB_8888, false);
-        magenta = 0;
-        colors = "";
-        for (int x = 3; x < 10; x += 2) colors += Integer.toHexString(pixels.getPixel(
-                pixels.getWidth() * x / 10, pixels.getHeight() / 2)) + ",";
+        int magenta = 0;
         for (int row = 0; row < 90; row++) {
             for (int column = 0; column < 160; column++) {
                 int color = pixels.getPixel(column * pixels.getWidth() / 160, row * pixels.getHeight() / 90);
-                // The player menu dims the page behind it.
-                if (Color.red(color) > 100 && Color.blue(color) > 100 && Color.green(color) < 40) magenta++;
+                // The player menu dims the page behind it, and the focus highlight lightens it.
+                if (Math.min(Color.red(color), Color.blue(color)) - Color.green(color) > 90) magenta++;
             }
         }
         return magenta > 2880;

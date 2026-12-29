@@ -76,13 +76,11 @@ public class PlayerActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView view, String link, android.graphics.Bitmap icon) {
-                navigation++;
                 hideDetails();
                 pausedMenu = false;
-                ready = false;
                 clearPlaybackOverlay();
+                if (posterDeadline != 0) hidePoster();
                 super.onPageStarted(view, link, icon);
-                if (!pointer) coverPage();
             }
             @Override public void onPageFinished(WebView view, String link) {
                 super.onPageFinished(view, link);
@@ -128,7 +126,7 @@ public class PlayerActivity extends Activity {
     private TextView bufferingLabel;
     private ProgressBar bufferingProgress;
     private final Runnable checkBuffering = this::checkBuffering;
-    private int overlayGeneration, volumeGeneration, navigation;
+    private int overlayGeneration, volumeGeneration;
     private boolean pointer, ready, resumed, pausedMenu;
     private final Runnable poll = this::refreshPanel;
 
@@ -520,9 +518,8 @@ public class PlayerActivity extends Activity {
     private void refreshPanel() {
         panel.removeCallbacks(poll);
         if (!resumed || panel.getVisibility() != View.VISIBLE) return;
-        int page = navigation;
         web.evaluateJavascript("window.rezkaTV && window.rezkaTV('status')", result -> {
-            if (page != navigation || isDestroyed() || !resumed || panel.getVisibility() != View.VISIBLE) return;
+            if (isDestroyed() || !resumed || panel.getVisibility() != View.VISIBLE) return;
             try {
                 JSONObject state = new JSONObject(result);
                 boolean found = state.getBoolean("ready");
@@ -620,17 +617,6 @@ public class PlayerActivity extends Activity {
         });
     }
 
-    /** Hides a page the site opened, such as another audio track, until its player is ready. */
-    private void coverPage() {
-        exitFullscreen();
-        poster.removeCallbacks(checkFrame);
-        posterDeadline = 0;
-        loading.setVisibility(View.VISIBLE);
-        if (panel.getVisibility() != View.VISIBLE) showPanel(false);
-        else refreshPanel();
-        note.setText(LOADING_HINT);
-    }
-
     private void hidePoster() {
         poster.removeCallbacks(checkFrame);
         loading.setVisibility(View.GONE);
@@ -638,9 +624,8 @@ public class PlayerActivity extends Activity {
 
     private void checkFrame() {
         if (!resumed || loading.getVisibility() != View.VISIBLE) return;
-        int page = navigation;
         web.evaluateJavascript("window.rezkaTV && window.rezkaTV('hasFrame')", result -> {
-            if (page != navigation || !resumed || isDestroyed() || loading.getVisibility() != View.VISIBLE) return;
+            if (!resumed || isDestroyed() || loading.getVisibility() != View.VISIBLE) return;
             // An embedded player may expose no video element. Leave its controls accessible.
             if (!"false".equals(result) || SystemClock.uptimeMillis() >= posterDeadline) hidePoster();
             else poster.postDelayed(checkFrame, 100);
@@ -648,11 +633,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void control(String command, int seconds) {
-        if (!ready) {
-            // Pressing OK again on Страница would open a page that is still loading.
-            if (!LOADING_HINT.contentEquals(note.getText())) original.requestFocus();
-            return;
-        }
+        if (!ready) { original.requestFocus(); return; }
         hideDetails();
         panel.setVisibility(View.GONE);
         if (loading.getVisibility() == View.VISIBLE && posterDeadline == 0) {
