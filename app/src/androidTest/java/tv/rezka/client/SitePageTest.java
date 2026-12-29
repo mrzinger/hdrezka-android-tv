@@ -97,6 +97,7 @@ public class SitePageTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         await("site page", 30, () -> site.opened);
         assertFalse("The site page is on screen. " + trace(), pageVisible());
+        assertTrue("The last frame is gone. " + trace(), frameVisible());
         // An impatient viewer presses OK while the page loads.
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         press(KeyEvent.KEYCODE_DPAD_CENTER);
@@ -227,18 +228,30 @@ public class SitePageTest {
     }
 
     private boolean pageVisible() {
+        // The test clip itself contains fewer magenta pixels.
+        return pixels(color -> Math.min(Color.red(color), Color.blue(color)) - Color.green(color) > 90) > 2880;
+    }
+
+    /** The test clip is mostly saturated color, unlike the app's own screens. */
+    private boolean frameVisible() {
+        return pixels(color -> Math.max(Color.red(color), Math.max(Color.green(color), Color.blue(color))) -
+                Math.min(Color.red(color), Math.min(Color.green(color), Color.blue(color))) > 90) > 7200;
+    }
+
+    /** Counts the matching pixels among 14400 on the screen. */
+    private int pixels(java.util.function.IntPredicate matches) {
         Bitmap shot = device.getUiAutomation().takeScreenshot();
-        if (shot == null) return false;
+        if (shot == null) return 0;
         Bitmap pixels = shot.copy(Bitmap.Config.ARGB_8888, false);
-        int magenta = 0;
+        int count = 0;
         for (int row = 0; row < 90; row++) {
             for (int column = 0; column < 160; column++) {
                 int color = pixels.getPixel(column * pixels.getWidth() / 160, row * pixels.getHeight() / 90);
                 // The player menu dims the page behind it, and the focus highlight lightens it.
-                if (Math.min(Color.red(color), Color.blue(color)) - Color.green(color) > 90) magenta++;
+                if (matches.test(color)) count++;
             }
         }
-        return magenta > 2880;
+        return count;
     }
 
     private void await(String what, int seconds, Check check) {
