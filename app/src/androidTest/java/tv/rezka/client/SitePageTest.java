@@ -32,6 +32,7 @@ public class SitePageTest {
             "<div style=\"height:200vh;background:#f0f\"></div><img src=\"/slow\">";
     private final Instrumentation device = InstrumentationRegistry.getInstrumentation();
     private Activity screen;
+    private Fixture site;
 
     private interface Check { boolean passes(); }
 
@@ -43,7 +44,7 @@ public class SitePageTest {
     @Test public void keepsCatalogCoveredAfterVerification() {
         preferences().edit().putString("host", HOST).commit();
         launch(new Intent(device.getTargetContext(), MainActivity.class));
-        Fixture site = new Fixture("/", "<html><body>Anubis<script>" +
+        site = new Fixture("/", "<html><body>Anubis<script>" +
                 "setTimeout(() => location.replace('/home'), 5000)</script></body></html>",
                 "/home", SITE + "<div class=\"b-content__inline_item\"><div class=\"b-content__inline_item-link\">" +
                 "<a href=\"/films/1.html\">Sample</a></div></div></body></html>");
@@ -54,12 +55,12 @@ public class SitePageTest {
         });
         await("verification page", 30, () -> shown(WebView.class, view -> true));
         await("site page", 30, () -> site.opened);
-        awaitCovered("catalog", site, () -> shown(GridView.class, view -> ((GridView) view).getCount() == 1));
+        awaitCovered("catalog", () -> shown(GridView.class, view -> ((GridView) view).getCount() == 1));
     }
 
     @Test public void keepsPlayerCoveredWhenAudioOpensAnotherPage() {
         String player = "<div id=\"cdnplayer\" style=\"width:640px;height:360px\"></div>";
-        Fixture site = new Fixture("/title", "<html><body>" + player +
+        site = new Fixture("/title", "<html><body>" + player +
                 "<a class=\"b-translator__item active\">First</a>" +
                 "<a class=\"b-translator__item\" href=\"/dub\">Second</a></body></html>",
                 "/dub", SITE + player + "</body></html>");
@@ -81,11 +82,11 @@ public class SitePageTest {
         press(KeyEvent.KEYCODE_DPAD_DOWN);
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         await("site page", 30, () -> site.opened);
-        assertFalse("The site page is on screen. " + site.events, pageVisible());
+        assertFalse("The site page is on screen. " + trace(), pageVisible());
         // An impatient viewer presses OK while the page loads.
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         press(KeyEvent.KEYCODE_DPAD_CENTER);
-        awaitCovered("player controls", site, () -> site.finished && note("OK — пауза"));
+        awaitCovered("player controls", () -> site.finished && note("OK — пауза"));
     }
 
     private void launch(Intent intent) {
@@ -157,6 +158,15 @@ public class SitePageTest {
         }
     }
 
+    private String trace() {
+        StringBuilder text = new StringBuilder(site == null ? "" : site.events).append("Screen:");
+        device.runOnMainSync(() -> find(TextView.class, view -> {
+            if (view.isShown()) text.append(" | ").append(((TextView) view).getText());
+            return false;
+        }));
+        return text.toString();
+    }
+
     private void press(int key) {
         device.sendKeyDownUpSync(key);
         SystemClock.sleep(700);
@@ -187,16 +197,16 @@ public class SitePageTest {
         return type.cast(find(type, matches, screen.getWindow().getDecorView()));
     }
 
-    private void awaitCovered(String what, Fixture site, Check check) {
+    private void awaitCovered(String what, Check check) {
         int[] loading = {0};
         await(what, 40, () -> {
             boolean visible = pageVisible();
             site.log(visible ? "page visible" : "covered");
-            assertFalse("The site page is on screen. " + site.events, visible);
+            assertFalse("The site page is on screen. " + trace(), visible);
             if (!site.finished) loading[0]++;
             return check.passes();
         });
-        assertTrue("The page finished too early to check. " + site.events, loading[0] > 2);
+        assertTrue("The page finished too early to check. " + trace(), loading[0] > 2);
     }
 
     private boolean pageVisible() {
@@ -214,10 +224,10 @@ public class SitePageTest {
         return magenta > 2880;
     }
 
-    private static void await(String what, int seconds, Check check) {
+    private void await(String what, int seconds, Check check) {
         long deadline = SystemClock.elapsedRealtime() + seconds * 1000L;
         while (!check.passes()) {
-            if (SystemClock.elapsedRealtime() >= deadline) fail("Timed out waiting for " + what);
+            if (SystemClock.elapsedRealtime() >= deadline) fail("Timed out waiting for " + what + ". " + trace());
             SystemClock.sleep(100);
         }
     }
