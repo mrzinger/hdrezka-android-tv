@@ -1,6 +1,7 @@
 package tv.rezka.client;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.view.*;
 import android.widget.FrameLayout;
 import androidx.annotation.OptIn;
@@ -79,6 +80,17 @@ final class VideoPlayer extends FrameLayout {
     boolean paused() { return !player.getPlayWhenReady() || player.getPlaybackState() == Player.STATE_ENDED; }
 
     void pause() { player.pause(); }
+
+    /** Passes on a copy of the picture, or null when there is none. */
+    void copyFrame(java.util.function.Consumer<Bitmap> result) {
+        if (!frame || !surface.getHolder().getSurface().isValid()) {
+            result.accept(null);
+            return;
+        }
+        Bitmap copy = Bitmap.createBitmap(surface.getWidth(), surface.getHeight(), Bitmap.Config.ARGB_8888);
+        PixelCopy.request(surface, copy, status -> result.accept(status == PixelCopy.SUCCESS ? copy : null),
+                new android.os.Handler(android.os.Looper.getMainLooper()));
+    }
 
     void release() { player.release(); }
 
