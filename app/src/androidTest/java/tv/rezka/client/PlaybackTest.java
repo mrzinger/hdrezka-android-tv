@@ -271,6 +271,9 @@ public class PlaybackTest {
         await("playback", 30, () -> playing(1));
         press(KeyEvent.KEYCODE_DPAD_RIGHT);
         await("ten-second seek", 7, () -> playing(11));
+        // The new position shows before its video has loaded. Pausing then hides the paused menu.
+        double sought = state().getDouble("time");
+        await("playback after seek", 15, () -> playing(sought + 0.5));
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         await("pause", 10, () -> state().getBoolean("paused"));
         double paused = state().getDouble("time");
