@@ -1,6 +1,8 @@
 # Rezka TV
 
-Watch HDRezka movies and series on Android TV using your remote. Rezka TV is an unofficial client with a Russian-language interface.
+Watch HDRezka movies and series on Android TV using your remote. **No registration or sign-in required.**
+
+Rezka TV is an unofficial client with a Russian-language interface.
 
 **[Download the APK](https://github.com/mrzinger/hdrezka-android-tv/releases/latest/download/RezkaTV.apk)** · [Install or update](docs/user-guide.md#installing-and-updating-a-release) · [Remote controls](docs/user-guide.md#using-the-remote)
 
