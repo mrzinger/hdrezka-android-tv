@@ -14,7 +14,7 @@ The updater reads update.json from the latest public release. It downloads the A
 
 ## Site settings
 
-The default site is `https://rezka.ag/`. Use **Адрес** to set a trusted HTTPS site with compatible catalog markup. Only the host is saved. The app blocks top-level redirects to other hosts. The app reads the catalog from this site and plays video through Android System WebView.
+The default site is `https://rezka.ag/`. Use **Адрес** to set a trusted HTTPS site with compatible catalog markup. Only the host is saved. The app blocks top-level redirects to other hosts. The app uses Android System WebView for the catalog and the default site player. You can also try the [experimental Android player](#experimental-player).
 
 ## Using the remote
 
@@ -49,9 +49,13 @@ The client skips catalog cards marked premium and hides recognized paid controls
 
 ## Playback and storage
 
-The player saves eligible HTTPS video files and media segments as WebView reads them. It keeps up to **1 GiB** in Android's app cache, evicting the least recently used blocks first. Rewinding or reopening a title can reuse those bytes. The light blue timeline shows what the player has buffered for playback. It doesn't show everything saved on disk.
+The site player saves eligible HTTPS video files and media segments as WebView reads them. It keeps up to **1 GiB** in Android's app cache, evicting the least recently used blocks first. Rewinding or reopening a title can reuse those bytes. The light blue timeline shows what the player has buffered for playback. It doesn't show everything saved on disk.
 
-Each quality has its own video data. Switching to 720p halfway through a movie doesn't make the cache download the first half in 720p. Changing **Озвучка** or **Качество** keeps your elapsed time on the same episode or film, and the last frame stays on screen until the new video starts. If the site resets the episode after an audio change, the app reselects it when available. Different cuts can show different scenes at the same timestamp. If playback keeps stalling, try a lower resolution under **Качество**.
+Changing **Озвучка** or **Качество** keeps your place in the same episode or film. If the site resets the episode after an audio change, the app reselects it when available. Different cuts can show different scenes at the same timestamp.
+
+When possible, the player keeps the last frame on screen until playback resumes. If the track opens a new page and the browser blocks copying video from another server, the poster can appear instead. Choosing a different episode brings back the poster.
+
+Each quality has its own video data. Switching to 720p halfway through a movie doesn't make the cache download the first half in 720p. If playback keeps stalling, try a lower resolution under **Качество**.
 
 Reuse requires matching requests and explicit server permission to cache the response. Entries expire after at most 24 hours. Combining separate downloads requires a matching strong ETag. Changed stream links, requests with cookies or authentication, and unsupported players may require another download. The cache doesn't provide offline playback.
 

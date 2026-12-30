@@ -1,7 +1,16 @@
 name: Android TV
-on: [push, pull_request, workflow_dispatch]
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  # A new commit cancels older runs of the same pull request. Other runs never share a group.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   debug:
     runs-on: ubuntu-latest

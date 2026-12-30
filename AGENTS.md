@@ -43,6 +43,7 @@ Run commands from the repository root. Check `app/build.gradle` and `.github/wor
 | Playback | `sh tests/playback.sh` with ffmpeg and one connected test device or emulator. It plays a generated clip in the player and requires no live site. |
 | App code or resources | `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` |
 | Updates or release packaging | `gradle :app:testReleaseUnitTest :app:assembleRelease :app:lintRelease`. See `app/src/test/java/tv/rezka/client/ReleaseTest.java`. |
+| Playback, player scripts or title screen | The checks above, then the instrumented tests and the affected title on [Android 11 with WebView 159](#required-test-device). |
 | Documentation only | Check paths, links and commands against the current tree. |
 
 For a connected test device or emulator, check the target before installing. Use `adb -s SERIAL` if multiple devices are connected.
@@ -58,6 +59,28 @@ adb shell input keyevent KEYCODE_BACK
 
 An APK signed with a different key cannot replace the installed app. Uninstalling clears settings. Use a separate test device or emulator when signatures differ.
 
+### Required test device
+
+Run device tests on **Android 11 (API 30) with Android System WebView 159.0.8154.107**. A pass on another version doesn't replace this check. The `./dev emulator` image is Android 14 with WebView 113, where the site can load video differently, and CI uses Android 13.
+
+On the maintainer's Mac, `~/Dev/android-env/bin/rezka11` starts the `Rezka_API_30` emulator as `emulator-5582`, checks both versions and opens the installed app. It uses ADB server port 5041. Elsewhere, prepare a device with the same versions. Confirm them before testing:
+
+```sh
+export ANDROID_ADB_SERVER_PORT=5041   # Only for the maintainer's emulators
+adb -s emulator-5582 shell getprop ro.build.version.release
+adb -s emulator-5582 shell dumpsys webviewupdate | grep 'Current WebView package'
+```
+
+`tests/playback.sh` ends with a Gradle task that uninstalls the app and clears its data. To keep the data, generate the clips with the `ffmpeg` commands from that script, build with `gradle :app:assembleDebug :app:assembleDebugAndroidTest`, then run:
+
+```sh
+adb -s emulator-5582 install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5582 install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s emulator-5582 shell am instrument -w tv.rezka.client.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+For a problem with one title, also open that title on the live site. Try a first visit and a return visit, and press **Смотреть** both immediately and after the page settles. Check that the button still says **Плеер: свой** and the picture moves. **Плеер: сайта (резервный)** means the app's player failed. Report the Android and WebView versions with the result.
+
 ### Verify the behavior you changed
 
 - **TV controls** — Keep labels in Russian. Test with arrows, OK and Back alone. Check initial focus, visible focus, hidden options, dialogs, fullscreen and returning to the catalog. Keep **Страница** available for site controls the native panel cannot operate.
@@ -70,5 +93,5 @@ An APK signed with a different key cannot replace the installed app. Uninstallin
 - Keep catalog and title navigation on the configured HTTPS origin. Preserve TLS validation, disabled WebView file/content access and premium filtering. Respect site verification, payment and regional restrictions.
 - Keep cookies, credentials, search terms, full URLs and stream addresses out of logs and public test artifacts. Use synthetic data for fixtures.
 - Debug builds allow manual update checks. Signed releases also check at startup. Preserve size, SHA-256, package, version and signer checks, and Android's installation confirmation. Never commit signing keys or expose secrets in logs.
-- Before pushing, review the exact diff and target branch. Include only intended files. For GitHub Actions, verify the run belongs to the pushed commit. The **Android TV** workflow uploads the **RezkaTV-debug** artifact.
-- Publish a release only when requested. Review `.github/workflows/release.yml` and `.github/package-release.sh` first. A pull request tests packaging with a disposable key. Pushing a matching `v<versionName>` tag triggers signing and publication. Verify both `RezkaTV.apk` and `update.json` before announcing a release.
+- Before pushing, review the exact diff and target branch. Include only intended files. For GitHub Actions, verify the run belongs to the pushed commit. The **Android TV** workflow uploads the **RezkaTV-debug** artifact. It runs on pull requests, `main` and `v*` tags. For a branch without a pull request, start it manually.
+- Publish a release only when requested. Follow the [release skill](.claude/skills/release/SKILL.md). If a release contains only minor or medium bug fixes, increment only the patch version. Review `.github/workflows/release.yml` and `.github/package-release.sh` first. A pull request tests packaging with a disposable key. Pushing a matching `v<versionName>` tag triggers signing and publication. Verify both `RezkaTV.apk` and `update.json` before announcing a release.
