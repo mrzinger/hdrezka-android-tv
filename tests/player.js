@@ -398,6 +398,84 @@ async function checkPlayer() {
     if (!tv('source').pending) throw Error('do not reuse the previous playlist');
     now += 10000;
     if (tv('source') !== null) throw Error('give up on a missing address');
+    // The server can stall any playlist request for many seconds, including the app's length check.
+    const answer = window.fetch;
+    let stalled = 0;
+    const reselect = (name, seconds) => {
+        now += 1000;
+        tv('pick', 3, quality ? 0 : 1);
+        video.src = 'blob:https://tv.example/' + name;
+        video.duration = seconds;
+    };
+    window.fetch = () => { stalled++; return new Promise(() => {}); };
+    reselect('stalled-check', 60);
+    manifest('https://cdn.example/stalled-check.m3u8', 60);
+    if (!(await resolve()).pending) throw Error('give the length check a moment');
+    now += 2000;
+    if (tv('source').url !== 'https://cdn.example/stalled-check.m3u8' || stalled !== 1)
+        throw Error('use the only playlist when its length check stalls');
+    reselect('stalled-two', 60);
+    manifest('https://cdn.example/stalled-a.m3u8', 60);
+    manifest('https://cdn.example/stalled-b.m3u8', 60);
+    await resolve();
+    now += 2000;
+    if (!(await resolve()).pending) throw Error('do not guess between unchecked playlists');
+    now += 10000;
+    if (tv('source') !== null) throw Error('give up on unchecked playlists');
+    window.fetch = async () => { throw Error('offline'); };
+    reselect('failed-check', 60);
+    manifest('https://cdn.example/failed-check.m3u8', 60);
+    await resolve();
+    now += 2000;
+    if (tv('source').url !== 'https://cdn.example/failed-check.m3u8') throw Error('use the only playlist when its check fails');
+    // An advert's playlist can forbid the check. It must not hide the one that fits.
+    window.fetch = url => url.includes('//ads.') ? Promise.reject(Error('CORS')) : answer(url);
+    reselect('advert', 60);
+    manifest('https://ads.example/closed.m3u8', 15);
+    manifest('https://cdn.example/after-advert.m3u8', 60);
+    if ((await resolve()).url !== 'https://cdn.example/after-advert.m3u8') throw Error('ignore an unreadable advert');
+    window.fetch = answer;
+    // An unreadable advert is not the video just because the video's own playlist did not fit.
+    window.fetch = url => url.includes('//ads.') ? Promise.reject(Error('CORS')) : answer(url);
+    reselect('mismatch', 60);
+    manifest('https://ads.example/closed-2.m3u8', 15);
+    manifest('https://cdn.example/mismatch.m3u8', 57);
+    await resolve();
+    now += 2000;
+    if (!(await resolve()).pending) throw Error('do not open an advert when the playlist does not fit');
+    window.fetch = answer;
+    // Each playlist gets its own time for the check, even when it appears late.
+    reselect('late', 60);
+    await resolve();
+    now += 5000;
+    manifest('https://ads.example/late.m3u8', 15);
+    if (!tv('source').pending) throw Error('check a late playlist before using it');
+    await settle();
+    if (!tv('source').pending) throw Error('reject a late advert');
+    reselect('broken', NaN);
+    video.error = {code: 4};
+    if (tv('source') !== null) throw Error('do not wait for a video that failed to load');
+    delete video.error;
+    // The app hides the poster 30 seconds after playback was requested.
+    tv('pick', 3, quality ? 0 : 1);
+    tv('source');
+    now += 8000;
+    video.src = 'blob:https://tv.example/slow-steps';
+    video.duration = NaN;
+    if (!tv('source').pending) throw Error('wait for the new source to load');
+    now += 18000;
+    if (tv('source') !== null) throw Error('finish the search before the poster hides');
+    reselect('slow-page', NaN);
+    if (!tv('source').pending) throw Error('wait for the page to load its playlist');
+    now += 20000;
+    if (!tv('source').pending) throw Error('keep waiting while the page loads its playlist');
+    video.duration = 60;
+    manifest('https://cdn.example/slow-page.m3u8', 60);
+    if ((await resolve()).url !== 'https://cdn.example/slow-page.m3u8') throw Error('slow page playlist');
+    reselect('dead-page', NaN);
+    tv('source');
+    now += 30000;
+    if (tv('source') !== null) throw Error('give up on a page that never loads');
     qualities = ['1080p Premium'];
     if (tv('source') !== 'blocked') throw Error('no address for paid only');
     qualities = [];
