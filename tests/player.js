@@ -500,4 +500,107 @@ async function checkPlayer() {
     if (tv('play', 25).position !== 25 || video.paused) throw Error('continue in the site player');
     tv('page');
     if (mode || !centered) throw Error('pointer fallback');
+    checkRestore();
+}
+// Returns to saved options on a page that loads episodes a while after each choice.
+function checkRestore() {
+    const option = (label, dataset, active) => ({
+        textContent: label, dataset, active,
+        matches: () => false, closest: () => null, querySelector: () => null, click() { this.pick(); },
+        classList: {add() {}, remove() {}, contains(name) { return name === 'active' && this.owner.active; }}
+    });
+    let site;
+    function build(saved, late) {
+        const make = (label, dataset, active, pick) => {
+            const item = option(label, dataset, active);
+            item.classList.owner = item;
+            item.pick = pick;
+            return item;
+        };
+        const mark = (list, item) => list.forEach(other => { other.active = other === item; });
+        site = {clicks: [], pending: null};
+        const load = (season, episode) => {
+            seasons = [1, 2].map(n => make(n + ' сезон', {tab_id: String(n)}, n === season, function () {
+                site.clicks.push('s' + n);
+                mark(seasons, this);
+                list(n, 1);
+                video.src = 'season-' + n;
+            }));
+            list(season, episode);
+        };
+        const list = (season, active) => {
+            episodes = [1, 2, 3].map(n => make(n + ' серия', {season_id: String(season), episode_id: String(n)},
+                n === active, function () {
+                    site.clicks.push('e' + n);
+                    mark(episodes, this);
+                    video.src = 'video-' + season + '-' + n;
+                }));
+        };
+        // Two tracks share a name and differ only in their attributes.
+        tracks = ['10', '20'].map((id, i) => make('Дубляж', {translator_id: id, director: '0'}, i === 0, function () {
+            site.clicks.push('a' + id);
+            mark(tracks, this);
+            site.pending = {at: now + late, run() { load(1, 1); video.src = 'track-' + id; }};
+        }));
+        load(1, 1);
+        Object.defineProperty(video, 'currentSrc', {configurable: true, get() { return this.src; }});
+        Object.assign(video, {src: 'first', currentTime: 0, duration: 60, paused: true, readyState: 4, seeking: false, error: null});
+        qualities = [];
+        delete window.rezkaTV;
+        window.rezkaRestore = saved && {keys: saved, position: 40};
+        install();
+    }
+    function run(seconds, ready) {
+        for (let t = 0; t < seconds * 1000; t += 250, now += 250) {
+            if (site.pending && now >= site.pending.at) {
+                const run = site.pending.run;
+                site.pending = null;
+                run();
+            }
+            const state = window.rezkaTV('status');
+            if (ready ? state.ready : !state.restoring) return true;
+        }
+        return false;
+    }
+    build(['20///0', '2', '3/2'], 3000);
+    const first = window.rezkaTV('status');
+    if (first.ready || !first.blocked || !first.restoring || window.rezkaTV('play') !== 'blocked')
+        throw Error('wait while restoring');
+    video.paused = false;
+    if (!run(20)) throw Error('restore must finish');
+    if (window.rezkaTV('status').keys.join() !== '20///0,2,3/2' || video.src !== 'video-2-3' ||
+        site.clicks.join() !== 'a20,s2,e3') throw Error('restore audio, season and episode: ' + site.clicks);
+    if (!run(2, true) || video.currentTime !== 40 || !video.paused) throw Error('saved position');
+
+    build(['10///0', '1', '1/1'], 0);
+    if (window.rezkaTV('status').restoring || site.clicks.length || !run(2, true) ||
+        video.currentTime !== 40) throw Error('saved options already selected');
+
+    build(['99///0', '7', '3/7'], 0);
+    if (!run(60) || site.clicks.length || !run(2, true) ||
+        video.currentTime !== 0) throw Error('keep the site selection when saved options are gone');
+
+    // The page is still loading when the script starts, so its options can come later.
+    build(['10///0', '1', '2/1'], 0);
+    const loadedEpisodes = episodes;
+    delete window.rezkaTV;
+    episodes = [];
+    document.readyState = 'interactive';
+    install();
+    if (run(2)) throw Error('wait for options of a loading page');
+    episodes = loadedEpisodes;
+    if (!run(20) || site.clicks.join() !== 'e2') throw Error('restore once the options appear');
+    document.readyState = 'complete';
+
+    build(['20///0', '2', '3/2'], 3000);
+    if (!window.rezkaTV('pick', 0, 0) || window.rezkaTV('status').restoring)
+        throw Error('a choice by the viewer stops restoring');
+
+    build(null, 0);
+    if (window.rezkaTV('status').restoring) throw Error('nothing saved');
+    window.rezkaTV('pick', 2, 1);
+    video.src = 'video-1-2';
+    video.currentTime = 8;
+    const state = window.rezkaTV('progress');
+    if (state.position !== 8 || state.duration !== 60 || state.keys.join() !== '10///0,1,2/1') throw Error('progress');
 }

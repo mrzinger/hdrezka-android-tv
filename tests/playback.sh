@@ -12,3 +12,22 @@ for clip in film:60 episode:30; do
         -hls_playlist_type vod -hls_segment_filename "$assets/${clip%:*}-%02d.ts" "$assets/${clip%:*}.m3u8"
 done
 gradle :app:connectedDebugAndroidTest
+# Gradle has uninstalled the app. Install it again and check that progress survives the end of its process.
+gradle :app:installDebug :app:installDebugAndroidTest
+run() {
+    adb shell am instrument -w -e class "tv.rezka.client.PlaybackTest#$1" -e phase "$2" -e player "$3" \
+        tv.rezka.client.test/androidx.test.runner.AndroidJUnitRunner | tee "$assets/../result.txt"
+    grep -q '^OK (1 test)' "$assets/../result.txt" && return
+    echo "Failed: $1, $3 player"
+    adb logcat -d -t 400
+    return 1
+}
+for player in site own; do
+    adb logcat -c
+    run watchesSeriesUntilKilled watch "$player"
+    adb shell am force-stop tv.rezka.client
+    run resumesSeriesAfterRestart resume "$player"
+    adb logcat -d -s PlaybackTest | grep 'continued at'
+done
+adb uninstall tv.rezka.client.test
+adb uninstall tv.rezka.client
