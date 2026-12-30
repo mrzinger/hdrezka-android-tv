@@ -124,6 +124,15 @@ public class PlaybackTest {
         await("ten-second seek", 7, () -> own().getDouble("position") >= start + 10);
         await("playback after seek", 15, () -> ownPlaying(start + 11));
         await("visible picture after seek", 15, this::pictureVisible);
+
+        press(KeyEvent.KEYCODE_MEDIA_PAUSE);
+        await("pause before seek", 10, () -> own().getBoolean("paused"));
+        double held = own().getDouble("position");
+        press(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD);
+        await("seek while paused", 7, () -> own().getDouble("position") >= held + 9.9);
+        SystemClock.sleep(1500);
+        assertTrue("Seek resumed playback", own().getBoolean("paused"));
+        assertEquals("Position after paused seek", held + 10, own().getDouble("position"), 0.25);
     }
 
     @Test public void ownPlayerOpensAnotherEpisode() throws Exception {
@@ -308,6 +317,67 @@ public class PlaybackTest {
         await("playback after seek", 15, () -> playing(position + 1)
                 && state().getInt("frames") > before.getInt("frames"));
         await("visible picture after seek", 15, this::pictureVisible);
+
+        press(KeyEvent.KEYCODE_MEDIA_PAUSE);
+        await("pause before seek", 10, () -> state().getBoolean("paused"));
+        double held = state().getDouble("time");
+        press(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD);
+        await("seek while paused", 7, () -> state().getDouble("time") >= held + 9.9);
+        SystemClock.sleep(1500);
+        assertTrue("Seek resumed playback", state().getBoolean("paused"));
+        assertEquals("Position after paused seek", held + 10, state().getDouble("time"), 0.25);
+    }
+
+    @Test public void pausesWhileSeekBuffers() throws Exception {
+        java.util.concurrent.CountDownLatch stall = new java.util.concurrent.CountDownLatch(1);
+        DataSource.Factory assets = () -> new AssetDataSource(device.getContext());
+        VideoPlayer.testSource = new ResolvingDataSource.Factory(assets, spec -> {
+            String name = spec.uri.getLastPathSegment();
+            // The first part holds about 21 seconds.
+            if (name.endsWith(".ts") && name.compareTo("film-01.ts") >= 0) {
+                try {
+                    stall.await();
+                } catch (InterruptedException stopped) {
+                    throw new java.io.InterruptedIOException();
+                }
+            }
+            return spec.withUri(android.net.Uri.parse("asset:///" + name));
+        });
+        try {
+            open(true, "https://fixture.invalid/film.m3u8", "");
+            press(KeyEvent.KEYCODE_DPAD_CENTER);
+            await("own playback", 30, () -> ownPlaying(1));
+            for (int i = 0; i < 3; i++) press(KeyEvent.KEYCODE_DPAD_RIGHT);
+            await("buffering", 10, () -> showing("Буферизация"));
+            double target = own().getDouble("position");
+            assertTrue("Seek changed the state", own().getBoolean("playing"));
+            press(KeyEvent.KEYCODE_DPAD_CENTER);
+            await("pause", 5, () -> own().getBoolean("paused"));
+            stall.countDown();
+            SystemClock.sleep(2000);
+            assertTrue("Buffering resumed playback", own().getBoolean("paused"));
+            assertEquals("Position while paused", target, own().getDouble("position"), 0.25);
+            press(KeyEvent.KEYCODE_DPAD_CENTER);
+            await("resume", 15, () -> ownPlaying(target + 0.5));
+        } finally {
+            stall.countDown();
+        }
+    }
+
+    /** Plays to the end, where a rewind must not start the video again. */
+    @Test public void ownPlayerStaysPausedWhenRewoundFromTheEnd() throws Exception {
+        serveAssets();
+        open(true, "https://fixture.invalid/episode.m3u8", "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("own playback", 30, () -> ownPlaying(1));
+        for (int i = 0; i < 3; i++) press(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD);
+        await("end", 15, () -> own().getBoolean("paused"));
+        double end = own().getDouble("position");
+        press(KeyEvent.KEYCODE_MEDIA_REWIND);
+        await("rewind", 7, () -> own().getDouble("position") <= end - 9);
+        SystemClock.sleep(1500);
+        assertTrue("Rewind resumed playback", own().getBoolean("paused"));
+        assertEquals("Position after rewind", end - 10, own().getDouble("position"), 0.25);
     }
 
     /** Answers PAGE with the fixture and leaves everything else to the player's own client. */

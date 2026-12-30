@@ -123,6 +123,8 @@ final class VideoPlayer extends FrameLayout {
                 return Integer.toString(level);
             case "seek":
                 if (duration() <= 0) return "false";
+                // After the end, the menu shows a pause. Rewinding must not start playback.
+                if (paused()) player.pause();
                 player.seekTo(Math.max(0, Math.min(duration(), position() + value * 1000L)));
                 break;
             case "toggle":
