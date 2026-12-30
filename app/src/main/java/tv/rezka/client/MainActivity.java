@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private JSONArray items = new JSONArray();
     private LinearLayout menu;
     private boolean wide;
+    private long loadStarted;
     private SharedPreferences prefs;
     private final Runnable pageTimeout = () -> {
         if (browser != null && browser.getVisibility() != View.VISIBLE)
@@ -538,7 +539,10 @@ public class MainActivity extends Activity {
         downloads.getQueue().clear();
         status.setText("Загрузка…   " + host);
         Diagnostics.add("Каталог · " + host);
+        loadStarted = android.os.SystemClock.uptimeMillis();
         browser = Site.browser(this);
+        // The grid loads its own posters. Only a page on screen needs the site's images.
+        browser.getSettings().setBlockNetworkImage(true);
         browser.setVisibility(View.INVISIBLE);
         content.addView(browser);
         browser.setWebViewClient(new Site.Client(host) {
@@ -556,6 +560,7 @@ public class MainActivity extends Activity {
                 status.setText((httpError == 0 ? "" : "HTTP " + httpError + " · ") + message);
                 if (view.getVisibility() != View.VISIBLE) {
                     grid.setVisibility(View.GONE);
+                    view.getSettings().setBlockNetworkImage(false);
                     view.setVisibility(View.VISIBLE);
                     view.requestFocus();
                 }
@@ -570,6 +575,7 @@ public class MainActivity extends Activity {
                 if (view == browser && view.getVisibility() == View.VISIBLE) {
                     refresh.requestFocus();
                     grid.setVisibility(View.VISIBLE);
+                    view.getSettings().setBlockNetworkImage(true);
                     view.setVisibility(View.INVISIBLE);
                     status.setText("Загрузка…   " + host);
                     awaitPage();
@@ -585,13 +591,18 @@ public class MainActivity extends Activity {
                 return true;
             }
 
+            @Override void onPageReadable(WebView view) {
+                if (view == browser) readCatalog(view, ++navigation, false);
+            }
+
             @Override public void onPageFinished(WebView view, String link) {
                 super.onPageFinished(view, link);
                 if (view != browser || !host.equals(Site.origin(link))) return;
-                readCatalog(view, ++navigation);
+                readCatalog(view, ++navigation, true);
             }
 
-            private void readCatalog(WebView view, int page) {
+            /** Before the page finishes, a missing catalog may still appear, so only the finished page can fail. */
+            private void readCatalog(WebView view, int page, boolean finished) {
                 if (view != browser || page != navigation) return;
                 view.evaluateJavascript(catalogScript(), json -> {
                     if (view != browser || page != navigation) return;
@@ -613,9 +624,10 @@ public class MainActivity extends Activity {
                         }
                         if ("checking".equals(gate)) {
                             showPage(view, "Anubis · Проверка браузера… Назад — закрыть.");
-                            status.postDelayed(() -> readCatalog(view, page), 1500);
+                            status.postDelayed(() -> readCatalog(view, page, finished), 1500);
                             return;
                         }
+                        if (!finished && result.getJSONArray("items").length() == 0) return;
                         if (httpError != 0 && result.optInt("count") == 0) {
                             showPage(view, "Ошибка сайта. Назад — закрыть.");
                             return;
@@ -635,6 +647,8 @@ public class MainActivity extends Activity {
                         grid.setAdapter(new Cards());
                         grid.requestFocus();
                         grid.setSelectionFromTop(place.find(items), place.top());
+                        Diagnostics.add("Каталог показан через "
+                                + Diagnostics.seconds(android.os.SystemClock.uptimeMillis() - loadStarted));
                     } catch (JSONException e) { fail("Не удалось прочитать каталог"); }
                 });
             }

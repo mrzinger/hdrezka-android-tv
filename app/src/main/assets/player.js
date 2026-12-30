@@ -300,7 +300,10 @@
         }
         if (restore.group === 1 && group === 2 && !loaded && restore.waited < SEASON_WAIT) return true;
         const item = free(pageOptions(group)).find(item => item.key === restore.keys[group]);
-        if (item ? item.node === restore.node && !loaded : !loaded) return true;
+        // The script can run before the site has added its options.
+        const listed = loaded && (document.readyState !== 'loading' && document.readyState !== 'interactive' ||
+            restore.waited >= PICK_TIMEOUT);
+        if (item ? item.node === restore.node && !loaded : !listed) return true;
         if (!item || restore.tries[group] >= 2) {
             // An episode number means nothing without its season.
             restore.keys[group] = '';
@@ -623,7 +626,9 @@
             // The native player can open a playlist even if WebView cannot decode it.
             if (!nativePlayer && video && !blocked && !video.error && video.readyState < 3 && video.preload !== 'auto')
                 video.preload = 'auto';
-            const playable = !blocked && !region && (nativePlayer ? !!box :
+            const playable = !blocked && !region && (nativePlayer ?
+                // While the page loads, wait for its player, which holds the address to open.
+                !!box && (!!video || document.readyState === 'complete') :
                 !!video && !video.error && video.readyState >= 3 && selectionReady(video, groups));
             // The app's own player opens at the position itself.
             if (nativePlayer && playable) resume = null;

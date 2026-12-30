@@ -68,6 +68,15 @@ async function checkPlayer() {
         if (state.ready || !state.blocked || state.paidOnly) throw Error('switching to a free track is not paid only');
     }
     choice.click = activate;
+    const media = document.querySelector;
+    document.querySelector = sel => sel === '#cdnplayer' ? {matches: () => false, querySelectorAll: () => [],
+        querySelector: () => null, classList: {add() {}, remove() {}}, innerText: ''} : null;
+    picked = true;
+    document.readyState = 'interactive';
+    if (tv('status', null, null, true).ready) throw Error('own player opened before the page made its player');
+    document.readyState = 'complete';
+    if (!tv('status', null, null, true).ready) throw Error('own player without a page video');
+    document.querySelector = media;
     picked = true;
     const loaded = qualities;
     qualities = ['1080p Premium'];
@@ -570,6 +579,18 @@ function checkRestore() {
     build(['99///0', '7', '3/7'], 0);
     if (!run(60) || site.clicks.length || !run(2, true) ||
         video.currentTime !== 0) throw Error('keep the site selection when saved options are gone');
+
+    // The page is still loading when the script starts, so its options can come later.
+    build(['10///0', '1', '2/1'], 0);
+    const loadedEpisodes = episodes;
+    delete window.rezkaTV;
+    episodes = [];
+    document.readyState = 'interactive';
+    install();
+    if (run(2)) throw Error('wait for options of a loading page');
+    episodes = loadedEpisodes;
+    if (!run(20) || site.clicks.join() !== 'e2') throw Error('restore once the options appear');
+    document.readyState = 'complete';
 
     build(['20///0', '2', '3/2'], 3000);
     if (!window.rezkaTV('pick', 0, 0) || window.rezkaTV('status').restoring)

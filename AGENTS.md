@@ -21,7 +21,7 @@ Java sources live in `app/src/main/java/tv/rezka/client/`. The scripts in `app/s
 | Own player (experimental) | `VideoPlayer.java`, `player.js` | `openVideo` polls `rezkaTV('source')` for the address the site's player uses, then `VideoPlayer` answers the same playback commands. `useSitePlayer` is the fallback. |
 | Bookmarks | `Bookmarks.java` | Both activities load, toggle and save the same list. Entries are keyed by URL path so they follow the configured site. |
 | Resuming a title | `Progress.java`, `PlayerActivity.java`, `player.js` | `restoreScript` passes the saved option keys to the page, `restoring` selects them one at a time, and `saveProgress` stores the position of whichever player is active. |
-| WebView and networking | `Site.java` | `origin` validates the site. `browser` sets WebView options. `Client` handles navigation and errors for both activities. |
+| WebView and networking | `Site.java` | `origin` validates the site. `browser` sets WebView options. `onPageReadable` runs before `onPageFinished`, which waits for every image. `Client` handles navigation and errors for both activities. |
 | In-app diagnostics | `Diagnostics.java` | Open **Диагностика** or press Menu. Keep the event history bounded and in memory. |
 | Updates | `AppUpdater.java`, `Release.java` | Follow the update check from `MainActivity` through metadata validation, APK verification and Android installer handoff. |
 | App configuration | `app/build.gradle`, `app/src/main/AndroidManifest.xml` | Check SDK levels, dependencies, version, TV launcher, permissions and providers here. |
