@@ -165,10 +165,11 @@
     let appPlays = false, waiting = null, resolved = null, search = null;
     const SOURCE_TIMEOUT = 10000;
     // The site's server can stall a playlist for many seconds. Its own player would wait just as long.
-    const LOAD_TIMEOUT = 30000;
+    // This also limits the whole search, which must end before PlayerActivity hides the poster at 30 s.
+    const LOAD_TIMEOUT = 25000;
     // How long to wait for the length check of the only playlist that can belong to the video.
     const CHECK_TIMEOUT = 1500;
-    const playlists = [], lengths = new Map();
+    const playlists = [], lengths = new Map(), checks = new Map();
     if (typeof PerformanceObserver === 'function') {
         new PerformanceObserver(list => list.getEntries().forEach(entry => {
             if (!/^https:[^?#]*\.m3u8([?#]|$)/i.test(entry.name)) return;
@@ -197,6 +198,7 @@
     function playlistLength(url) {
         if (!lengths.has(url)) {
             lengths.set(url, undefined);
+            checks.set(url, Date.now());
             window.fetch(url, {credentials: 'omit'}).then(r => r.ok ? r.text() : Promise.reject()).then(text => {
                 const parts = text.match(/^#EXTINF:[\d.]+/gm) || [];
                 lengths.set(url, parts.reduce((sum, part) => sum + Number(part.slice(8)), 0));
@@ -225,18 +227,20 @@
         if (matches.length > 1) return null;
         const unchecked = found.filter(item => item.length === undefined);
         if (matches.length) return unchecked.length ? '' : matches[0].url;
-        // The video has loaded, so the only playlist left is its own even if the check stalls or fails.
-        const possible = found.filter(item => item.length === undefined || Number.isNaN(item.length));
-        return possible.length === 1 && Date.now() - search.since >= CHECK_TIMEOUT ? possible[0].url : '';
+        // The video has loaded, so the only playlist seen is its own even if the check stalls or fails.
+        const only = found.length === 1 && !(found[0].length >= 0) ? found[0].url : '';
+        return only && Date.now() - checks.get(only) >= CHECK_TIMEOUT ? only : '';
     }
     function source(video) {
         if (!prepare()) return 'blocked';
         if (!video) return null;
         const step = searchStep(video);
-        if (!search || search.step !== step) search = {step, since: Date.now()};
-        const url = findSource(video);
-        if (url === '' && Date.now() - search.since < (step === 'load' ? LOAD_TIMEOUT : SOURCE_TIMEOUT))
-            return {pending: true};
+        const now = Date.now();
+        if (!search) search = {step, since: now, began: now};
+        else if (search.step !== step) Object.assign(search, {step, since: now});
+        const url = step === 'load' && video.error ? null : findSource(video);
+        if (url === '' && now - search.began < LOAD_TIMEOUT &&
+            (step === 'load' || now - search.since < SOURCE_TIMEOUT)) return {pending: true};
         waiting = search = null;
         if (!url) return null;
         resolved = {src: mediaSrc(video), url};

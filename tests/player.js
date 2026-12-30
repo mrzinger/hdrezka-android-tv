@@ -435,6 +435,36 @@ async function checkPlayer() {
     manifest('https://cdn.example/after-advert.m3u8', 60);
     if ((await resolve()).url !== 'https://cdn.example/after-advert.m3u8') throw Error('ignore an unreadable advert');
     window.fetch = answer;
+    // An unreadable advert is not the video just because the video's own playlist did not fit.
+    window.fetch = url => url.includes('//ads.') ? Promise.reject(Error('CORS')) : answer(url);
+    reselect('mismatch', 60);
+    manifest('https://ads.example/closed-2.m3u8', 15);
+    manifest('https://cdn.example/mismatch.m3u8', 57);
+    await resolve();
+    now += 2000;
+    if (!(await resolve()).pending) throw Error('do not open an advert when the playlist does not fit');
+    window.fetch = answer;
+    // Each playlist gets its own time for the check, even when it appears late.
+    reselect('late', 60);
+    await resolve();
+    now += 5000;
+    manifest('https://ads.example/late.m3u8', 15);
+    if (!tv('source').pending) throw Error('check a late playlist before using it');
+    await settle();
+    if (!tv('source').pending) throw Error('reject a late advert');
+    reselect('broken', NaN);
+    video.error = {code: 4};
+    if (tv('source') !== null) throw Error('do not wait for a video that failed to load');
+    delete video.error;
+    // The app hides the poster 30 seconds after playback was requested.
+    tv('pick', 3, quality ? 0 : 1);
+    tv('source');
+    now += 8000;
+    video.src = 'blob:https://tv.example/slow-steps';
+    video.duration = NaN;
+    if (!tv('source').pending) throw Error('wait for the new source to load');
+    now += 18000;
+    if (tv('source') !== null) throw Error('finish the search before the poster hides');
     reselect('slow-page', NaN);
     if (!tv('source').pending) throw Error('wait for the page to load its playlist');
     now += 20000;
