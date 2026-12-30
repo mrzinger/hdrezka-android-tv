@@ -97,19 +97,46 @@ public class PlaybackTest {
         });
     }
 
+    private boolean listsPlaylist() {
+        String[] text = {""};
+        device.runOnMainSync(() -> {
+            TextView panel = find(player.getWindow().getDecorView(), TextView.class, "Загружено: ");
+            if (panel != null && panel.isShown()) text[0] = panel.getText().toString();
+        });
+        return text[0].contains("→ плейлист · fixture.invalid");
+    }
+
+    @Test public void debugPanelStaysWhileAnotherEpisodeLoads() throws Exception {
+        debugMode(true);
+        serveSlowPlaylists();
+        open(true, "https://fixture.invalid/film.m3u8",
+                "<div id=\"simple-episodes-tabs\"><ul class=\"b-simple_episodes__list active\"><li class=\"active\">1 серия</li><li id=\"next\">2 серия</li></ul></div>" +
+                "<script>document.getElementById('next').onclick=e=>{document.querySelector('li').className='';" +
+                "e.target.className='active';document.querySelector('video').src='https://fixture.invalid/episode.m3u8'}</script>");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("first episode", 30, () -> ownPlaying(1));
+        press(KeyEvent.KEYCODE_BACK);
+        await("selected episode on its button", 10, () -> showing("Серия 1"));
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("picker", 4, () -> !player.hasWindowFocus());
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("second player", 15, () -> own().length() > 0 && !own().getBoolean("hasFrame"));
+        await("its playlist", 2, this::listsPlaylist);
+        SystemClock.sleep(1500);
+        assertTrue("Panel while the playlist loads", listsPlaylist());
+        await("second episode", 20, () -> ownPlaying(0.5));
+        await("hidden panel", 5, () -> !showing("Загружено: "));
+    }
+
     @Test public void debugModeListsFilesWhileVideoLoads() throws Exception {
         debugMode(true);
         serveSlowPlaylists();
         open(true, "https://fixture.invalid/film.m3u8", "");
         press(KeyEvent.KEYCODE_DPAD_CENTER);
-        await("waiting playlist", 10, () -> {
-            String[] text = {""};
-            device.runOnMainSync(() -> {
-                TextView panel = find(player.getWindow().getDecorView(), TextView.class, "Загружено: ");
-                if (panel != null && panel.isShown()) text[0] = panel.getText().toString();
-            });
-            return text[0].contains("→ плейлист · fixture.invalid");
-        });
+        await("waiting playlist", 10, this::listsPlaylist);
         await("own playback", 30, () -> ownPlaying(1));
         await("hidden panel", 5, () -> !showing("Загружено: "));
     }

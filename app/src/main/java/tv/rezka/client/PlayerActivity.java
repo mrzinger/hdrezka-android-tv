@@ -96,11 +96,11 @@ public class PlayerActivity extends Activity {
                 if (!Diagnostics.debugging()) return VideoRequests.intercept(getCacheDir(), host, request);
                 String link = request.getUrl().toString();
                 String label = ResourceLoads.describe(link, "файл");
-                runOnUiThread(() -> {
-                    if (request.isForMainFrame()) loads.clear();
-                    else if (link.startsWith("http")) loads.started(link, label);
-                });
                 long asked = SystemClock.uptimeMillis();
+                runOnUiThread(() -> {
+                    if (request.isForMainFrame()) loads.clear(asked);
+                    else if (link.startsWith("http")) loads.started(link, label, asked);
+                });
                 WebResourceResponse response = VideoRequests.intercept(getCacheDir(), host, request);
                 if (response != null) Diagnostics.debug("Кэш видео · " + label + " · HTTP " + response.getStatusCode()
                         + " · " + (SystemClock.uptimeMillis() - asked) + " мс");
@@ -341,7 +341,7 @@ public class PlayerActivity extends Activity {
         root.removeView(video);
         video.release();
         video = null;
-        loads.dropWaiting();
+        loads.dropOwnPlayer();
     }
 
     private void openVideo() {
@@ -648,7 +648,7 @@ public class PlayerActivity extends Activity {
     }
 
     private boolean loadingVideo() {
-        return !ready || opening || buffering.getVisibility() == View.VISIBLE
+        return !ready || opening || (video != null && !video.hasFrame()) || buffering.getVisibility() == View.VISIBLE
                 || (posterDeadline != 0 && loading.getVisibility() == View.VISIBLE);
     }
 
@@ -658,11 +658,14 @@ public class PlayerActivity extends Activity {
         if (!resumed || isDestroyed()) return;
         if (!Diagnostics.debugging()) {
             debugPanel.setVisibility(View.GONE);
-            loads.clear();
+            loads.clear(SystemClock.uptimeMillis());
             return;
         }
+        int generation = loads.generation();
         web.evaluateJavascript(traceScript, result -> {
-            if (isDestroyed() || !Diagnostics.debugging()) return;
+            // A report requested before the list was cleared belongs to the previous video.
+            if (isDestroyed() || !Diagnostics.debugging() || generation != loads.generation()) return;
+            long now = SystemClock.uptimeMillis();
             try {
                 JSONObject page = new JSONObject(result);
                 JSONArray finished = page.getJSONArray("loads");
@@ -670,7 +673,7 @@ public class PlayerActivity extends Activity {
                     JSONObject load = finished.getJSONObject(i);
                     String link = load.getString("url");
                     loads.finished(link, ResourceLoads.describe(link, ResourceLoads.initiator(load.optString("type"))),
-                            load.optLong("time"), load.optLong("size"));
+                            now - load.optLong("ago"), load.optLong("time"), load.optLong("size"));
                 }
                 String state = describeVideos(page);
                 if (!state.equals(videoState)) Diagnostics.debug(state);
@@ -933,7 +936,7 @@ public class PlayerActivity extends Activity {
     private void change(int group, int index, int selection) {
         boolean episode = group == 1 || group == 2;
         Diagnostics.debug("Выбор · " + groups[group] + " · вариант " + (index + 1));
-        loads.clear();
+        loads.clear(SystemClock.uptimeMillis());
         if (video != null) {
             if (!episode) resumeAt = video.position();
             reopen = episode || !video.paused();

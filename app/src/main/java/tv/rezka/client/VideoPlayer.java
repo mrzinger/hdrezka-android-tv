@@ -80,12 +80,14 @@ final class VideoPlayer extends FrameLayout {
 
         @Override public void onLoadStarted(EventTime time, LoadEventInfo info, MediaLoadData data, int retry) {
             if (Diagnostics.debugging())
-                loads.started(info.loadTaskId, label(info) + (retry > 0 ? " · повтор " + retry : ""));
+                loads.started(info.loadTaskId, label(info) + (retry > 0 ? " · повтор " + retry : ""),
+                        android.os.SystemClock.uptimeMillis());
         }
 
         @Override public void onLoadCompleted(EventTime time, LoadEventInfo info, MediaLoadData data) {
             if (Diagnostics.debugging())
-                loads.finished(info.loadTaskId, label(info), info.loadDurationMs, info.bytesLoaded);
+                loads.finished(info.loadTaskId, label(info),
+                        android.os.SystemClock.uptimeMillis() - info.loadDurationMs, info.loadDurationMs, info.bytesLoaded);
         }
 
         @Override public void onLoadCanceled(EventTime time, LoadEventInfo info, MediaLoadData data) {
@@ -148,6 +150,9 @@ final class VideoPlayer extends FrameLayout {
     long position() { return player.getCurrentPosition(); }
 
     boolean paused() { return !player.getPlayWhenReady() || player.getPlaybackState() == Player.STATE_ENDED; }
+
+    /** Whether the first picture has appeared. */
+    boolean hasFrame() { return frame; }
 
     void pause() { player.pause(); }
 

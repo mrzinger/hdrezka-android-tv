@@ -12,15 +12,23 @@ final class ResourceLoads {
     private static final int LIMIT = 200, WAITING = 4, DONE = 6;
 
     private static final class Row {
+        Object key;
         String label, result;
         long since;
-        boolean failed;
+        boolean failed, reported;
+
+        /** The app's own player numbers its requests. The page's are known by address. */
+        boolean ownPlayer() { return !(key instanceof String); }
+
+        boolean media() { return label.matches("(плейлист|сегмент видео|видеофайл|звук)( .*)?"); }
     }
 
-    private final Map<Object, Row> rows = new LinkedHashMap<>();
+    /** Every request has its own row, because a player can ask for parts of one file at the same time. */
+    private final List<Row> rows = new ArrayList<>();
     private final LongSupplier clock;
     private final Consumer<String> log;
-    private int done, failed;
+    private int done, failed, generation;
+    private long clearedAt;
 
     ResourceLoads(LongSupplier clock, Consumer<String> log) {
         this.clock = clock;
@@ -71,70 +79,115 @@ final class ResourceLoads {
         return String.format(new Locale("ru"), "%.1f МБ", bytes / 1048576.0);
     }
 
-    /** Forgets the previous video. */
-    void clear() {
+    /** Forgets the previous video, including results of its requests that arrive later. */
+    void clear(long at) {
         rows.clear();
         done = failed = 0;
+        clearedAt = at;
+        generation++;
     }
 
-    /** Forgets requests that a closed player will never report. */
-    void dropWaiting() { rows.values().removeIf(row -> row.result == null); }
+    /** Changes with every clear, so that a page report requested before it can be dropped. */
+    int generation() { return generation; }
 
-    private Row row(Object key, String label) {
-        // Put the newest result last.
-        Row row = rows.remove(key);
-        if (row == null) {
-            row = new Row();
-            row.label = label;
-            row.since = clock.getAsLong();
-            if (rows.size() >= LIMIT) rows.remove(rows.keySet().iterator().next());
+    /** Forgets requests that a closed player will never report. */
+    void dropOwnPlayer() { rows.removeIf(row -> row.result == null && row.ownPlayer()); }
+
+    private Row add(Object key, String label, long since) {
+        if (rows.size() >= LIMIT) {
+            // A request that still waits matters more than an old result.
+            Row oldest = rows.get(0);
+            for (Row row : rows) {
+                if (row.result == null) continue;
+                oldest = row;
+                break;
+            }
+            rows.remove(oldest);
         }
-        rows.put(key, row);
+        Row row = new Row();
+        row.key = key;
+        row.label = label;
+        row.since = since;
+        rows.add(row);
         return row;
     }
 
-    void started(Object key, String label) {
-        rows.remove(key);
-        row(key, label);
+    private Row waiting(Object key) {
+        for (Row row : rows) if (row.result == null && row.key.equals(key)) return row;
+        return null;
+    }
+
+    private void finish(Row row, String result) {
+        row.result = result;
+        // Keep the newest result last.
+        rows.remove(row);
+        rows.add(row);
+    }
+
+    void started(Object key, String label, long since) {
+        if (since < clearedAt) return;
+        add(key, label, since);
         log.accept("→ " + label);
     }
 
     /** A size of zero means the site doesn't reveal it. */
-    void finished(Object key, String label, long millis, long bytes) {
-        Row row = row(key, label);
-        // The page also reports the time of a request that failed.
-        if (row.failed) return;
-        row.label = label;
-        row.result = millis + " мс" + (bytes > 0 ? " · " + size(bytes) : "");
+    void finished(Object key, String label, long since, long millis, long bytes) {
+        Row match = null;
+        for (Row row : rows) {
+            // The page also reports the time of a request that failed.
+            boolean open = row.result == null || (row.failed && !row.reported);
+            // A request made after this one ended is another one. Allow for rounding.
+            if (!open || !row.key.equals(key) || row.since > since + millis + 50) continue;
+            if (match == null || Math.abs(row.since - since) < Math.abs(match.since - since)) match = row;
+        }
+        if (match == null) {
+            if (since < clearedAt) return;
+            match = add(key, label, since);
+        }
+        match.reported = true;
+        if (match.failed) return;
+        match.label = label;
+        finish(match, millis + " мс" + (bytes > 0 ? " · " + size(bytes) : ""));
         done++;
-        log.accept("✓ " + row.label + " · " + row.result);
+        log.accept("✓ " + label + " · " + match.result);
     }
 
     void failed(Object key, String label, String reason) {
-        Row row = row(key, label);
+        Row row = waiting(key);
+        if (row == null) row = add(key, label, clock.getAsLong());
         row.failed = true;
-        row.result = reason;
+        finish(row, reason);
         failed++;
         log.accept("✕ " + row.label + " · " + reason);
     }
 
     void cancelled(Object key, String label) {
-        rows.remove(key);
+        rows.remove(waiting(key));
         log.accept("– " + label + " · отменено");
     }
 
-    /** Lists the requests that still wait for an answer, then the latest results. */
+    private String describe(Row row) {
+        return "→ " + row.label + " · "
+                + String.format(new Locale("ru"), "%.1f с", (clock.getAsLong() - row.since) / 1000.0);
+    }
+
+    /**
+     * Lists waiting requests, then the latest results. Some page requests never report an end, so the own
+     * player's requests come first, then the page's newest media requests, then its other newest ones.
+     */
     String text() {
-        List<String> waiting = new ArrayList<>(), results = new ArrayList<>();
-        for (Row row : rows.values()) {
-            if (row.result == null) waiting.add("→ " + row.label + " · "
-                    + String.format(new Locale("ru"), "%.1f с", (clock.getAsLong() - row.since) / 1000.0));
-            else results.add((row.failed ? "✕ " : "✓ ") + row.label + " · " + row.result);
+        List<String> own = new ArrayList<>(), media = new ArrayList<>(), other = new ArrayList<>(),
+                results = new ArrayList<>();
+        for (Row row : rows) {
+            if (row.result != null) results.add(0, (row.failed ? "✕ " : "✓ ") + row.label + " · " + row.result);
+            else if (row.ownPlayer()) own.add(describe(row));
+            else (row.media() ? media : other).add(0, describe(row));
         }
-        StringBuilder text = new StringBuilder("Загружено: " + done + " · ожидают: " + waiting.size()
+        own.addAll(media);
+        own.addAll(other);
+        StringBuilder text = new StringBuilder("Загружено: " + done + " · ожидают: " + own.size()
                 + " · ошибок: " + failed);
-        for (String line : waiting.subList(0, Math.min(WAITING, waiting.size()))) text.append('\n').append(line);
-        Collections.reverse(results);
+        for (String line : own.subList(0, Math.min(WAITING, own.size()))) text.append('\n').append(line);
         for (String line : results.subList(0, Math.min(DONE, results.size()))) text.append('\n').append(line);
         return text.toString();
     }
