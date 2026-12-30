@@ -549,7 +549,9 @@
             // The native player can open a playlist even if WebView cannot decode it.
             if (!nativePlayer && video && !blocked && !video.error && video.readyState < 3 && video.preload !== 'auto')
                 video.preload = 'auto';
-            const playable = !blocked && !region && (nativePlayer ? !!box :
+            const playable = !blocked && !region && (nativePlayer ?
+                // While the page loads, wait for its player, which holds the address to open.
+                !!box && (!!video || document.readyState === 'complete') :
                 !!video && !video.error && video.readyState >= 3 && selectionReady(video, groups));
             const episodeChoices = episodeLabel(selected) ? selected.slice(1) : null;
             const sameEpisode = !group || (episodeChoices && episodeChoices.every((label, i) => label === group[i]));

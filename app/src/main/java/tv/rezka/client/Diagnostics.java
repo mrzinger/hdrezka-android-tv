@@ -29,6 +29,10 @@ final class Diagnostics {
     private static boolean resolving;
     private static WeakReference<TextView> output = new WeakReference<>(null);
 
+    static String seconds(long millis) {
+        return String.format(new java.util.Locale("ru"), "%.1f с", millis / 1000.0);
+    }
+
     static String error(int code, CharSequence description) {
         Matcher m = NET_ERROR.matcher(description == null ? "" : description);
         String name = m.find() ? " " + m.group() : "";

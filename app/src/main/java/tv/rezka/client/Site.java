@@ -43,7 +43,14 @@ final class Site {
     }
 
     static class Client extends WebViewClient {
+        // Null until the page's own scripts have set it up. Otherwise the document and its load times.
+        private static final String READABLE = "(() => { const page = performance.getEntriesByType('navigation')[0];" +
+                "return location.protocol === 'https:' && page && page.domContentLoadedEventEnd > 0 ?" +
+                "[performance.timeOrigin, page.responseStart, page.domContentLoadedEventEnd].map(Math.round)" +
+                ".concat(location.origin) : null })()";
         final String host;
+        private String document = "";
+        private int load;
         Client(String host) { this.host = host; }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -56,11 +63,38 @@ final class Site {
             return blocked;
         }
 
+        /** Runs once the page can be read, often long before onPageFinished, which waits for every image. */
+        void onPageReadable(WebView view) {}
+
+        private void awaitReadable(WebView view, int current) {
+            // The previous document can still answer, so report each one once. onPageFinished covers a missed page.
+            if (current != load || (view.isAttachedToWindow() && view.getWindowVisibility() != android.view.View.VISIBLE))
+                return;
+            view.evaluateJavascript(READABLE, result -> {
+                if (current != load) return;
+                if (result == null || "null".equals(result) || result.equals(document)) {
+                    view.postDelayed(() -> awaitReadable(view, current), 50);
+                    return;
+                }
+                load++;
+                document = result;
+                try {
+                    org.json.JSONArray times = new org.json.JSONArray(result);
+                    if (!host.equals(times.getString(3))) return;
+                    Diagnostics.add("Ответ сайта " + Diagnostics.seconds(times.getLong(1))
+                            + " · страница готова " + Diagnostics.seconds(times.getLong(2)));
+                } catch (org.json.JSONException unexpected) { return; }
+                onPageReadable(view);
+            });
+        }
+
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
             Diagnostics.add("Загрузка · " + origin(url));
+            awaitReadable(view, ++load);
         }
 
         @Override public void onPageFinished(WebView view, String url) {
+            load++;
             Diagnostics.add("Загрузка завершена · " + origin(url));
         }
 
