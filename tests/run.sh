@@ -9,3 +9,4 @@ cat app/src/main/assets/catalog.js tests/catalog.js | node
     echo '}'
     echo 'install(); checkPlayer();'
 } | node
+{ cat tests/trace.js; echo 'checkTrace(() => '; cat app/src/main/assets/trace.js; echo ');'; } | node

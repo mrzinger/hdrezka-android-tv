@@ -88,6 +88,87 @@ public class PlaybackTest {
         // The first half of the restart test leaves the video playing until the process is killed.
         if (player != null && !"watch".equals(argument("phase"))) device.runOnMainSync(player::finish);
         VideoPlayer.testSource = null;
+        debugMode(false);
+    }
+
+    private void debugMode(boolean on) {
+        device.getTargetContext().getSharedPreferences("diagnostics", 0).edit().putBoolean("debug", on).commit();
+    }
+
+    /** Serves the test assets, but holds back each playlist so that the loading screen stays visible. */
+    private void serveSlowPlaylists() {
+        DataSource.Factory assets = () -> new AssetDataSource(device.getContext());
+        VideoPlayer.testSource = new ResolvingDataSource.Factory(assets, spec -> {
+            String name = spec.uri.getLastPathSegment();
+            if (name.endsWith(".m3u8")) SystemClock.sleep(4000);
+            return spec.withUri(android.net.Uri.parse("asset:///" + name));
+        });
+    }
+
+    private boolean listsPlaylist() {
+        String[] text = {""};
+        device.runOnMainSync(() -> {
+            TextView panel = find(player.getWindow().getDecorView(), TextView.class, "Загружено: ");
+            if (panel != null && panel.isShown()) text[0] = panel.getText().toString();
+        });
+        return text[0].contains("→ плейлист · fixture.invalid");
+    }
+
+    @Test public void debugPanelStaysWhileAnotherEpisodeLoads() throws Exception {
+        debugMode(true);
+        serveSlowPlaylists();
+        open(true, "https://fixture.invalid/film.m3u8",
+                "<div id=\"simple-episodes-tabs\"><ul class=\"b-simple_episodes__list active\"><li class=\"active\">1 серия</li><li id=\"next\">2 серия</li></ul></div>" +
+                "<script>document.getElementById('next').onclick=e=>{document.querySelector('li').className='';" +
+                "e.target.className='active';document.querySelector('video').src='https://fixture.invalid/episode.m3u8'}</script>");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("first episode", 30, () -> ownPlaying(1));
+        press(KeyEvent.KEYCODE_BACK);
+        await("selected episode on its button", 10, () -> showing("Серия 1"));
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("picker", 4, () -> !player.hasWindowFocus());
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("second player", 15, () -> own().length() > 0 && !own().getBoolean("hasFrame"));
+        await("its playlist", 2, this::listsPlaylist);
+        SystemClock.sleep(1500);
+        assertTrue("Panel while the playlist loads", listsPlaylist());
+        await("second episode", 20, () -> ownPlaying(0.5));
+        await("hidden panel", 5, () -> !showing("Загружено: "));
+    }
+
+    @Test public void debugModeListsFilesWhileVideoLoads() throws Exception {
+        debugMode(true);
+        serveSlowPlaylists();
+        open(true, "https://fixture.invalid/film.m3u8", "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("waiting playlist", 10, this::listsPlaylist);
+        await("own playback", 30, () -> ownPlaying(1));
+        await("hidden panel", 5, () -> !showing("Загружено: "));
+    }
+
+    @Test public void debugModeIsOffUntilTurnedOnWithTheRemote() throws Exception {
+        device.getTargetContext().getSharedPreferences("diagnostics", 0).edit().clear().commit();
+        serveSlowPlaylists();
+        open(true, "https://fixture.invalid/film.m3u8", "");
+        assertFalse("Off by default", Diagnostics.debugging());
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        for (long end = SystemClock.elapsedRealtime() + 2500; SystemClock.elapsedRealtime() < end; SystemClock.sleep(200))
+            assertFalse("Panel without the debug mode", showing("Загружено: "));
+        await("own playback", 30, () -> ownPlaying(1));
+        press(KeyEvent.KEYCODE_MENU);
+        await("diagnostics", 5, () -> !player.hasWindowFocus());
+        // The switch precedes the first button, so Right from the last button reaches it.
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("debug mode", 5, Diagnostics::debugging);
+        assertTrue("Saved", device.getTargetContext().getSharedPreferences("diagnostics", 0).getBoolean("debug", false));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("normal mode", 5, () -> !Diagnostics.debugging());
+        press(KeyEvent.KEYCODE_BACK);
+        await("player", 5, () -> player.hasWindowFocus());
     }
 
     /** Serves https://fixture.invalid/NAME to the app's own player from the test assets. */

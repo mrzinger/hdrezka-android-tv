@@ -22,7 +22,8 @@ Java sources live in `app/src/main/java/tv/rezka/client/`. The scripts in `app/s
 | Bookmarks | `Bookmarks.java` | Both activities load, toggle and save the same list. Entries are keyed by URL path so they follow the configured site. |
 | Resuming a title | `Progress.java`, `PlayerActivity.java`, `player.js` | `restoreScript` passes the saved option keys to the page, `restoring` selects them one at a time, and `saveProgress` stores the position of whichever player is active. |
 | WebView and networking | `Site.java` | `origin` validates the site. `browser` sets WebView options. `onPageReadable` runs before `onPageFinished`, which waits for every image. `Client` handles navigation and errors for both activities. |
-| In-app diagnostics | `Diagnostics.java` | Open **Диагностика** or press Menu. Keep the event history bounded and in memory. |
+| In-app diagnostics | `Diagnostics.java` | Open **Диагностика** or press Menu. Keep the event history bounded and in memory. `Diagnostics.debug` records details only in the debug mode, which is off by default. |
+| Files loaded by a title (debug mode) | `ResourceLoads.java`, `trace.js` | `PlayerActivity.trace` drains finished page requests from `rezkaTrace`, and `VideoPlayer.Trace` reports the own player's. Show types and hosts only. |
 | Updates | `AppUpdater.java`, `Release.java` | Follow the update check from `MainActivity` through metadata validation, APK verification and Android installer handoff. |
 | App configuration | `app/build.gradle`, `app/src/main/AndroidManifest.xml` | Check SDK levels, dependencies, version, TV launcher, permissions and providers here. |
 
@@ -30,6 +31,7 @@ Java sources live in `app/src/main/java/tv/rezka/client/`. The scripts in `app/s
 
 - `catalog(document, origin)` returns `{items, count, next, gate?}`. Each item has `title`, `href`, `info` and `image`. `count` is the number of cards before filtering. The optional gate values are `checking`, `denied` and `error`.
 - `window.rezkaTV(action, group, index)` handles `status`, `list`, `pick`, `play`, `pause`, `toggle`, `seek`, `source`, `frame`, `progress` and `page`. `frame` returns the current picture as a JPEG data URL. When the browser forbids reading it, the picture stays on top of the page until the next video starts and the result is null. `source` returns `{url}`, `{pending}`, `'blocked'` or null, and only for a free selected option. `play` takes an optional start position in seconds. Before installing the script on the first page, the app sets `window.rezkaRestore` to `{keys, position}` for the saved audio, season and episode. `status` is blocked with `restoring` set until they are selected, then moves the site's player to the position before it reports `ready`. Group indices 0, 1 and 2 mean audio, season and episode. For `seek`, the second argument is a signed offset in seconds.
+- `window.rezkaTrace()` returns `{loads, videos, frames}`. `loads` holds the requests finished since the last call as `{url, type, time, size, ago}`, where `ago` is the milliseconds since the request started. The addresses must not leave `PlayerActivity`.
 - When changing a selector or return value, update the script, its Java consumer and the matching fixture in `tests/` together. Keep the scripts compatible with WebView. Use fixed command names and safely encode values passed to JavaScript.
 - Keep WebView calls and view changes on the UI thread. Run blocking network and file work off that thread. Ignore stale callbacks after navigation and cancel polling when the activity pauses or the view is destroyed.
 

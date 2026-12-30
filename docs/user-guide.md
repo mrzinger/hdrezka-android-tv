@@ -73,4 +73,14 @@ The panel shows the app, Android and WebView versions and the last 60 events wit
 
 Choose **Проверить DNS** to ask Android to resolve the configured host. The result shows the number of addresses found. A successful lookup does not guarantee that WebView can reach the site. If you see **Anubis**, the app displays the site's own verification or denial page. After verification, the catalog controls return while the requested page loads. Press Back to return to the catalog controls.
 
+### Debug mode
+
+The debug mode is off by default. To turn it on, open **Диагностика** and select **Режим отладки: выключен** with Left or Right, then press OK. The label changes to **Режим отладки: включён**. The app remembers the choice until you turn it off the same way.
+
+While a video loads or buffers, a panel in the top left corner counts loaded, waiting and failed files. Below the counts it lists up to four waiting files, with the app player's own and video files first, and the latest results, with each file's type, host, time, size or error. It disappears when the video plays. The panel can keep listing a page's file as waiting (**→**) after the request was canceled or finished inside an embedded player, because the app can't see those results.
+
+The log in **Диагностика** keeps the last 500 events instead of 60. It adds each file request, remote commands, option changes, the video's state, decoder and formats, dropped frames and the location of script errors. The same events go to Android's log under the `RezkaTV` tag, so you can save them from a computer with `adb logcat -d -s RezkaTV`. The debug mode records file types and hosts, never full addresses.
+
+### Version and build ID
+
 The catalog and **Диагностика** show the version and an eight-character build ID. Changes to `app/src/main` or `app/build.gradle` automatically change the ID on the next build. Debug builds also show `debug`.
