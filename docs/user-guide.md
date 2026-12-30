@@ -31,6 +31,7 @@ The default site is `https://rezka.ag/`. Use **Адрес** to set a trusted HTT
 - Choose **Инфо** to see all available title details, including ratings and vote counts, release date, countries, directors, genres, quality, translations, age rating, runtime, collections, cast and synopsis. If the player opens a translation without the full table, the app requests the title page from the same site when you open **Инфо**. The listed quality and translations describe the title. Use the playback menus to see what you can select. Details appear over the right side of the title screen. Left and Right still move between controls. When **Инфо** is focused and the details overflow, Up and Down scroll them. Select **Инфо** again or press Back to hide the details.
 - The player prefers free 1080p, then the highest available free resolution. Use **Качество** to change it for the current title. Your selection carries over to other episodes on the same page when available.
 - The audio, season and episode buttons name the current selection when the site marks it, such as **Озвучка: Дубляж**, **Сезон 2** and **Серия 7**.
+- Open a movie or series again to continue where you stopped. The app selects the last audio track, season and episode, shows the saved time and offers **Продолжить**. This also works after the app or the TV restarts. A video that ended or stopped in its last minute starts from the beginning, on the same episode. Browsing other episodes without playing them keeps your place. If the saved track is gone, the app keeps the site's choice.
 - During playback, OK toggles playback and Left or Right seeks ten seconds. Pausing opens the same controls as Back, with **Пауза** and the timeline visible. Press Left or Right to browse the menu, or press OK on **Продолжить** to resume. During playback, each seek briefly shows the timeline and a fading **−10 sec** or **+10 sec** label on the corresponding side. Back returns to the controls. The current season and episode appear below the title when the site identifies both. Back from the controls closes the title. If the site enters fullscreen, Back exits fullscreen first.
 - A spinner and **Буферизация…** appear while the video waits for more data at startup or during playback. A percentage and bar show how much of the three seconds of video that playback may need has loaded. Short waits often end before 100%. On the timeline, green shows elapsed time and light blue shows how far you can play from the current position before more data is needed.
 - Press Up or Down while playing or paused to adjust the video volume in 5% steps. The level appears briefly on screen. The dedicated volume buttons still control system audio.
@@ -60,6 +61,8 @@ Reuse requires matching requests and explicit server permission to cache the res
 
 The catalog and title screen share a separate poster cache of up to 24 MiB in memory and 64 MiB on disk. Posters can be reused for up to seven days, subject to server cache directives. Clearing the app cache in Android settings removes both video and poster files.
 
+The app saves your place about every five seconds during playback, and when you pause or leave. It remembers the last 500 titles, on this TV only. Clearing the app's data removes them.
+
 Bookmarks stay on the TV and are not synced with a site account. They open on the address set in **Адрес**, so they keep working when you switch to a mirror with the same links. Uninstalling the app or clearing its data removes them.
 
 ## Diagnosing a failed page load
@@ -69,5 +72,15 @@ Select **Диагностика** in the catalog menu or press **Menu** in the c
 The panel shows the app, Android and WebView versions and the last 60 events with elapsed times. It tracks main-page navigation, blocked redirects, HTTP errors, certificate failures, WebView errors, site verification and catalog counts. It also shows how long the site took to answer, when the catalog appeared, when the title's player was ready and how long the first frame took after you pressed OK. A finished page load can still be an error page. The log stays in memory and excludes URL paths, search terms and cookies. **Очистить** clears it.
 
 Choose **Проверить DNS** to ask Android to resolve the configured host. The result shows the number of addresses found. A successful lookup does not guarantee that WebView can reach the site. If you see **Anubis**, the app displays the site's own verification or denial page. After verification, the catalog controls return while the requested page loads. Press Back to return to the catalog controls.
+
+### Debug mode
+
+The debug mode is off by default. To turn it on, open **Диагностика** and select **Режим отладки: выключен** with Left or Right, then press OK. The label changes to **Режим отладки: включён**. The app remembers the choice until you turn it off the same way.
+
+While a video loads or buffers, a panel in the top left corner counts loaded, waiting and failed files. Below the counts it lists up to four waiting files, with the app player's own and video files first, and the latest results, with each file's type, host, time, size or error. It disappears when the video plays. The panel can keep listing a page's file as waiting (**→**) after the request was canceled or finished inside an embedded player, because the app can't see those results.
+
+The log in **Диагностика** keeps the last 500 events instead of 60. It adds each file request, remote commands, option changes, the video's state, decoder and formats, dropped frames and the location of script errors. The same events go to Android's log under the `RezkaTV` tag, so you can save them from a computer with `adb logcat -d -s RezkaTV`. The debug mode records file types and hosts, never full addresses.
+
+### Version and build ID
 
 The catalog and **Диагностика** show the version and an eight-character build ID. Changes to `app/src/main` or `app/build.gradle` automatically change the ID on the next build. Debug builds also show `debug`.

@@ -9,7 +9,9 @@ import androidx.media3.common.*;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.*;
 import androidx.media3.exoplayer.*;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.source.*;
+import java.io.IOException;
 import java.util.Collections;
 import org.json.*;
 
@@ -28,7 +30,8 @@ final class VideoPlayer extends FrameLayout {
     private final ExoPlayer player;
     private boolean frame;
 
-    VideoPlayer(Context context, String url, String host, String agent, long position, Failure failure) {
+    VideoPlayer(Context context, String url, String host, String agent, long position,
+                ResourceLoads loads, Failure failure) {
         super(context);
         setBackgroundColor(android.graphics.Color.BLACK);
         surface = new SurfaceView(context);
@@ -50,10 +53,79 @@ final class VideoPlayer extends FrameLayout {
             @Override public void onIsPlayingChanged(boolean playing) { surface.setKeepScreenOn(playing); }
             @Override public void onPlayerError(PlaybackException error) { failure.failed(error.getErrorCodeName()); }
         });
+        player.addAnalyticsListener(new Trace(loads));
         player.setVideoSurfaceView(surface);
         player.setMediaItem(MediaItem.fromUri(url), position);
         player.setPlayWhenReady(true);
         player.prepare();
+    }
+
+    /** Reports each step to the debug mode. */
+    private static final class Trace implements AnalyticsListener {
+        private final ResourceLoads loads;
+
+        Trace(ResourceLoads loads) { this.loads = loads; }
+
+        private static String label(LoadEventInfo info) {
+            return ResourceLoads.describe(info.dataSpec.uri.toString(), "файл");
+        }
+
+        private static String reason(Throwable error) {
+            if (error instanceof HttpDataSource.InvalidResponseCodeException)
+                return "HTTP " + ((HttpDataSource.InvalidResponseCodeException) error).responseCode;
+            // Messages can contain the stream's address.
+            Throwable cause = error.getCause();
+            return error.getClass().getSimpleName() + (cause == null ? "" : " · " + cause.getClass().getSimpleName());
+        }
+
+        @Override public void onLoadStarted(EventTime time, LoadEventInfo info, MediaLoadData data, int retry) {
+            if (Diagnostics.debugging())
+                loads.started(info.loadTaskId, label(info) + (retry > 0 ? " · повтор " + retry : ""),
+                        android.os.SystemClock.uptimeMillis());
+        }
+
+        @Override public void onLoadCompleted(EventTime time, LoadEventInfo info, MediaLoadData data) {
+            if (Diagnostics.debugging())
+                loads.finished(info.loadTaskId, label(info),
+                        android.os.SystemClock.uptimeMillis() - info.loadDurationMs, info.loadDurationMs, info.bytesLoaded);
+        }
+
+        @Override public void onLoadCanceled(EventTime time, LoadEventInfo info, MediaLoadData data) {
+            if (Diagnostics.debugging()) loads.cancelled(info.loadTaskId, label(info));
+        }
+
+        @Override public void onLoadError(EventTime time, LoadEventInfo info, MediaLoadData data,
+                                          IOException error, boolean canceled) {
+            if (Diagnostics.debugging()) loads.failed(info.loadTaskId, label(info), reason(error));
+        }
+
+        @Override public void onPlaybackStateChanged(EventTime time, int state) {
+            Diagnostics.debug("Свой плеер · " + (state == Player.STATE_BUFFERING ? "буферизация"
+                    : state == Player.STATE_READY ? "данных достаточно"
+                    : state == Player.STATE_ENDED ? "конец видео" : "остановлен"));
+        }
+
+        @Override public void onVideoInputFormatChanged(EventTime time, Format format, DecoderReuseEvaluation reuse) {
+            Diagnostics.debug("Свой плеер · видео " + format.width + "×" + format.height + " · " + format.codecs);
+        }
+
+        @Override public void onAudioInputFormatChanged(EventTime time, Format format, DecoderReuseEvaluation reuse) {
+            Diagnostics.debug("Свой плеер · звук " + format.sampleRate + " Гц · " + format.codecs);
+        }
+
+        @Override public void onVideoDecoderInitialized(EventTime time, String name, long at, long millis) {
+            Diagnostics.debug("Свой плеер · декодер " + name + " · " + millis + " мс");
+        }
+
+        @Override public void onDroppedVideoFrames(EventTime time, int count, long millis) {
+            Diagnostics.debug("Свой плеер · пропущено кадров: " + count);
+        }
+
+        @Override public void onPlayerError(EventTime time, PlaybackException error) {
+            Throwable cause = error.getCause();
+            Diagnostics.debug("Свой плеер · " + error.getErrorCodeName()
+                    + (cause == null ? "" : " · " + reason(cause)));
+        }
     }
 
     private void fit() {
@@ -78,6 +150,9 @@ final class VideoPlayer extends FrameLayout {
     long position() { return player.getCurrentPosition(); }
 
     boolean paused() { return !player.getPlayWhenReady() || player.getPlaybackState() == Player.STATE_ENDED; }
+
+    /** Whether the first picture has appeared. */
+    boolean hasFrame() { return frame; }
 
     void pause() { player.pause(); }
 

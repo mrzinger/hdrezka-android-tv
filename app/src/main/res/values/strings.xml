@@ -9,4 +9,6 @@
     <string name="player_site_fallback">Плеер: сайта (резервный)</string>
     <string name="player_state">Плеер: %1$s · %2$d×%3$d · буфер %4$.1f с · пропущено кадров: %5$d</string>
     <string name="player_fallback">Свой плеер не смог открыть видео. Включён плеер сайта.</string>
+    <string name="debug_on">Режим отладки: включён</string>
+    <string name="debug_off">Режим отладки: выключен</string>
 </resources>

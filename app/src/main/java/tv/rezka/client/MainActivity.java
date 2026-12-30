@@ -172,6 +172,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        Diagnostics.load(this);
         prefs = getPreferences(MODE_PRIVATE);
         if (!prefs.getBoolean("hostMigrated", false)) {
             SharedPreferences.Editor migration = prefs.edit();
@@ -235,7 +236,7 @@ public class MainActivity extends Activity {
         divider();
         action("Адрес", R.drawable.menu_address, this::promptAddress);
         action("Обновления", R.drawable.menu_update, () -> updater.check(true));
-        action("Диагностика", R.drawable.menu_diagnostics, () -> Diagnostics.show(this, host));
+        action("Диагностика", R.drawable.menu_diagnostics, this::showDiagnostics);
         grid = new GridView(this);
         grid.setHorizontalSpacing(dp(14));
         grid.setVerticalSpacing(dp(14));
@@ -303,6 +304,8 @@ public class MainActivity extends Activity {
                 .putExtra("image", item.optString("image")).putExtra("info", item.optString("info"))
                 .putExtra("title", item.optString("title")).putExtra("url", item.optString("href")).putExtra("host", host));
     }
+
+    private void showDiagnostics() { Diagnostics.show(this, host, () -> {}); }
 
     private String catalogScript() {
         return "(() => {" + parser + "\nreturn catalog(document, location.origin)})()";
@@ -715,7 +718,7 @@ public class MainActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
-                Diagnostics.show(this, host);
+                showDiagnostics();
             return true;
         }
         return super.dispatchKeyEvent(event);

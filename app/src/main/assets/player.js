@@ -53,6 +53,13 @@
         '#cdnplayer [data-quality], #player [data-quality], .b-quality__item, .pjs-quality-item'
     ];
     const QUALITY = 3;
+    // Attributes that tell options apart. Two audio tracks can share a name.
+    const identity = [['translator_id', 'camrip', 'ads', 'director'], ['tab_id'], ['episode_id', 'season_id'], []];
+    function optionKey(group, node, label) {
+        const data = node.dataset || {};
+        const names = identity[group];
+        return data[names[0]] ? names.map(name => data[name] || '').join('/') : label.replace(/\s+/g, ' ');
+    }
     const paidLabel = /premium|премиум|преміум|подписк|підписк|pjs-prem-|prem-icon/i;
     function pageOptions(group) {
         let nodes = Array.from(document.querySelectorAll(selectors[group]));
@@ -66,7 +73,7 @@
             const locked = !!n.closest(paid) || !!n.querySelector(paid) || paidLabel.test(label);
             if (locked) n.classList.add('tv-paid');
             else n.classList.remove('tv-paid');
-            return {label, locked, active: n.classList.contains('active') || n.classList.contains('selected'),
+            return {label, locked, key: optionKey(group, n, label), active: n.classList.contains('active') || n.classList.contains('selected'),
                 node: n, pick: () => n.click()};
         });
     }
@@ -198,6 +205,8 @@
     // one on the element, or for a blob the playlist that a script requested for it.
     let appPlays = false, waiting = null, resolved = null, search = null;
     const SOURCE_TIMEOUT = 10000;
+    // When the site last asked for the episodes or stream of a choice.
+    let requested = -1;
     // The site's server can stall a playlist for many seconds. Its own player would wait just as long.
     // This also limits the whole search, which must end before PlayerActivity hides the poster at 30 s.
     const LOAD_TIMEOUT = 25000;
@@ -206,6 +215,7 @@
     const playlists = [], lengths = new Map(), checks = new Map();
     if (typeof PerformanceObserver === 'function') {
         new PerformanceObserver(list => list.getEntries().forEach(entry => {
+            if (/^https:\/\/[^/]+\/ajax\/get_cdn/i.test(entry.name)) requested = entry.startTime;
             if (!/^https:[^?#]*\.m3u8([?#]|$)/i.test(entry.name)) return;
             // A direct <video> request can precede a scripted blob for the same episode.
             // Direct sources use video.src. Only script requests can supply the blob.
@@ -282,6 +292,66 @@
         if (!video.paused) video.pause();
         return {url};
     }
+    // The app sets the place to return to before it installs this script. The site can load episodes
+    // and streams after each choice, so later choices wait and are checked again.
+    const PICK_TIMEOUT = 8000, SEASON_WAIT = 1500, STABLE = 700;
+    let restore = null, resume = null;
+    if (window.rezkaRestore) {
+        const {keys, position} = window.rezkaRestore;
+        restore = {saved: keys, position, keys: keys.slice(), tries: [0, 0, 0], group: -1, node: null,
+            waited: 0, stable: 0, src: '', from: '', since: 0, time: performance.now()};
+    }
+    function activeKeys() {
+        return [0, 1, 2].map(group => {
+            const item = pageOptions(group).find(item => item.active);
+            return item ? item.key : '';
+        });
+    }
+    // Moves towards the saved options and returns whether it is still working.
+    function restoreSaved() {
+        if (!restore) return false;
+        const now = performance.now();
+        // Time spent away from the title screen does not count.
+        const elapsed = Math.min(now - restore.time, 1000);
+        restore.time = now;
+        restore.waited += elapsed;
+        const video = selectVideo(stage());
+        const src = mediaSrc(video);
+        restore.stable = src === restore.src ? restore.stable + elapsed : 0;
+        restore.src = src;
+        const loaded = restore.group < 0 || restore.waited >= PICK_TIMEOUT ||
+            ((src !== restore.from || requested >= restore.since) && restore.stable >= STABLE);
+        if (restore.group === 0 && !loaded) return true;
+        const active = activeKeys();
+        const group = restore.keys.findIndex((key, i) => key && key !== active[i]);
+        if (group < 0) {
+            if (!loaded) return true;
+            // The position belongs to the saved episode only.
+            if (restore.position > 0 && restore.saved[1] === active[1] && restore.saved[2] === active[2])
+                resume = {position: restore.position, paused: true};
+            restore = null;
+            return false;
+        }
+        if (restore.group === 1 && group === 2 && !loaded && restore.waited < SEASON_WAIT) return true;
+        const item = free(pageOptions(group)).find(item => item.key === restore.keys[group]);
+        // The script can run before the site has added its options.
+        const listed = loaded && (document.readyState !== 'loading' && document.readyState !== 'interactive' ||
+            restore.waited >= PICK_TIMEOUT);
+        if (item ? item.node === restore.node && !loaded : !listed) return true;
+        if (!item || restore.tries[group] >= 2) {
+            // An episode number means nothing without its season.
+            restore.keys[group] = '';
+            if (group === 1) restore.keys[2] = '';
+            pending = null;
+            return true;
+        }
+        restore.tries[group]++;
+        Object.assign(restore, {group, node: item.node, waited: 0, stable: 0, from: src, since: now});
+        expectSource();
+        pending = video ? {group, label: item.label, video, source: video.currentSrc} : null;
+        item.pick();
+        return true;
+    }
     let preferred, lastChoice;
     const switching = [];
     // The site can briefly keep the paid translation's qualities after a free one is selected.
@@ -289,6 +359,7 @@
     let paidSince = null;
     // Returns whether playback may start. A false result can also mean a free option is still loading.
     function prepare() {
+        if (restoreSaved()) return false;
         const state = selectFree();
         if (state !== 'paid') paidSince = null;
         else if (paidSince === null) paidSince = Date.now();
@@ -536,6 +607,10 @@
             const video = selectVideo(box);
             return video ? playback(video) : null;
         }
+        if (action === 'progress') {
+            const video = selectVideo(box);
+            return video ? Object.assign(playback(video), {keys: activeKeys()}) : {keys: activeKeys()};
+        }
         if (action === 'hasFrame') {
             const video = selectVideo(box);
             return video ? hasFrame(video) : null;
@@ -547,6 +622,7 @@
         document.documentElement.classList.toggle('tv-mode', action !== 'page');
         if (action === 'page') {
             appPlays = false;
+            restore = resume = null;
             dropStill();
             displayVideo(null);
             if (box) box.scrollIntoView({block:'center'});
@@ -557,6 +633,7 @@
         if (action === 'pick') {
             const item = options(group)[index];
             if (item) {
+                restore = resume = null;
                 const video = selectVideo(box);
                 if (group === 1 || group === 2) dropStill();
                 if (still) still.picked = true;
@@ -587,13 +664,17 @@
                 // While the page loads, wait for its player, which holds the address to open.
                 !!box && (!!video || document.readyState === 'complete') :
                 !!video && !video.error && video.readyState >= 3 && selectionReady(video, groups));
+            // The app's own player opens at the position itself.
+            if (nativePlayer && playable) resume = null;
+            const saved = index || resume;
             const episodeChoices = episodeLabel(selected) ? selected.slice(1) : null;
             const sameEpisode = !group || (episodeChoices && episodeChoices.every((label, i) => label === group[i]));
-            if (index && video && !video.paused && (!playable || !sameEpisode || index.paused)) video.pause();
+            if (saved && video && !video.paused && (!playable || !sameEpisode || saved.paused)) video.pause();
             const restoring = playable && restoreEpisode(groups, group);
-            const ready = playable && !restoring && (nativePlayer || !sameEpisode || restorePosition(video, index));
+            const ready = playable && !restoring && (nativePlayer || !sameEpisode || restorePosition(video, saved));
+            if (ready) resume = null;
             return {
-                ready, restoring, episodeChoices, blocked, paidOnly: paidOnly(), regionBlocked: region,
+                ready, restoring: restoring || !!restore, keys: activeKeys(), episodeChoices, blocked, paidOnly: paidOnly(), regionBlocked: region,
                 mediaError: !!video && !!video.error,
                 groups: groups.map(items => items.length), selected,
                 episodeLabel: blocked ? '' : episodeLabel(selected),

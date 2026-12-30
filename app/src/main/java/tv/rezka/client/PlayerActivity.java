@@ -33,6 +33,17 @@ public class PlayerActivity extends Activity {
     private boolean ownPlayer, ownFailed, opening, reopen;
     private int openGeneration, pagePosition;
     private long resumeAt;
+    private final ResourceLoads loads = new ResourceLoads(SystemClock::uptimeMillis, Diagnostics::debug);
+    private final Runnable trace = this::trace;
+    /** Lists the files being loaded while the debug mode is on. */
+    private TextView debugPanel;
+    private String traceScript, videoState = "";
+    private static final int SAVE_MILLIS = 5000;
+    /** The latest place in this title, or null before the first playback. */
+    private Progress progress;
+    /** Whether to return to the saved place, and whether the viewer has started playback since. */
+    private boolean restoreSaved, started;
+    private final Runnable save = this::saveRegularly;
     private final Runnable hide = () -> cursor.setVisibility(View.INVISIBLE);
 
     @Override public void onCreate(Bundle state) {
@@ -43,6 +54,9 @@ public class PlayerActivity extends Activity {
             finish();
             return;
         }
+        Diagnostics.load(this);
+        progress = Progress.load(this, url);
+        restoreSaved = progress != null;
         density = getResources().getDisplayMetrics().density;
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -82,10 +96,27 @@ public class PlayerActivity extends Activity {
         web.setFocusable(false);
         buildPanel();
         buildPlaybackOverlay();
+        buildDebugPanel();
         String script = Site.script(this, "player");
+        traceScript = Site.script(this, "trace");
         web.setWebViewClient(new Site.Client(host) {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return VideoRequests.intercept(getCacheDir(), host, request);
+                if (!Diagnostics.debugging()) return VideoRequests.intercept(getCacheDir(), host, request);
+                String link = request.getUrl().toString();
+                String label = ResourceLoads.describe(link, "файл");
+                long asked = SystemClock.uptimeMillis();
+                runOnUiThread(() -> {
+                    if (request.isForMainFrame()) loads.clear(asked);
+                    else if (link.startsWith("http")) loads.started(link, label, asked);
+                });
+                WebResourceResponse response = VideoRequests.intercept(getCacheDir(), host, request);
+                if (response != null) Diagnostics.debug("Кэш видео · " + label + " · HTTP " + response.getStatusCode()
+                        + " · " + (SystemClock.uptimeMillis() - asked) + " мс");
+                return response;
+            }
+
+            @Override void onResourceFailed(String link, String reason) {
+                loads.failed(link, ResourceLoads.describe(link, "файл"), reason);
             }
 
             @Override public void onPageStarted(WebView view, String link, android.graphics.Bitmap icon) {
@@ -110,7 +141,7 @@ public class PlayerActivity extends Activity {
 
             /** The script ignores a second run in the same document. */
             private void install(WebView view) {
-                view.evaluateJavascript(script, ignored -> {
+                view.evaluateJavascript(restoreScript() + script, ignored -> {
                     if (isDestroyed()) return;
                     if (pointer) web.evaluateJavascript("window.rezkaTV && window.rezkaTV('page')", null);
                     else refreshPanel();
@@ -131,10 +162,18 @@ public class PlayerActivity extends Activity {
                 playbackTimeline.bringToFront();
                 seekLabel.bringToFront();
                 volumeLabel.bringToFront();
+                debugPanel.bringToFront();
                 cursor.bringToFront();
                 if (pointer) move(0, 0, true);
             }
             @Override public void onHideCustomView() { exitFullscreen(); }
+            @Override public boolean onConsoleMessage(ConsoleMessage message) {
+                // The text can contain addresses, so record only where the error happened.
+                if (Diagnostics.debugging() && message.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
+                    Diagnostics.debug("Ошибка на странице · " + ResourceLoads.describe(String.valueOf(message.sourceId()), "страница")
+                            + " · строка " + message.lineNumber());
+                return super.onConsoleMessage(message);
+            }
         });
         web.loadUrl(url);
 
@@ -246,6 +285,8 @@ public class PlayerActivity extends Activity {
             hideDetails();
             restoreEpisode = null;
             restorePlayback = null;
+            restoreSaved = false;
+            started = true;
             reopen = false;
             resumeAt = 0;
             closeVideo();
@@ -261,6 +302,59 @@ public class PlayerActivity extends Activity {
     }
 
     private android.content.SharedPreferences settings() { return getSharedPreferences("player", MODE_PRIVATE); }
+
+    /** Tells player.js where to return to on the first page. Later pages follow the viewer's choices. */
+    private String restoreScript() {
+        if (!restoreSaved) return "window.rezkaRestore = null;\n";
+        try {
+            return "window.rezkaRestore = " + new JSONObject()
+                    .put("keys", new JSONArray().put(progress.audio).put(progress.season).put(progress.episode))
+                    .put("position", progress.resumeAt() / 1000.0) + ";\n";
+        } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** The page has moved the site's player to the saved place. The app's own player starts there. */
+    private void finishRestoring(JSONObject state) {
+        if (!restoreSaved) return;
+        restoreSaved = false;
+        Progress current = read(state, 0, 0);
+        if (ownPlayer && !ownFailed && current != null && current.sameVideo(progress)) resumeAt = progress.resumeAt();
+    }
+
+    /** Returns null while a season is open without a selected episode. */
+    private static Progress read(JSONObject state, double position, double duration) {
+        JSONArray keys = state.optJSONArray("keys");
+        if (keys == null || (!keys.optString(1).isEmpty() && keys.optString(2).isEmpty())) return null;
+        return new Progress(keys.optString(0), keys.optString(1), keys.optString(2), position, duration);
+    }
+
+    private void saveRegularly() {
+        saveProgress();
+        root.removeCallbacks(save);
+        if (resumed) root.postDelayed(save, SAVE_MILLIS);
+    }
+
+    /** Saves the position once playback has started. Browsing episodes doesn't lose the previous place. */
+    private void saveProgress() {
+        if (!started || opening || reopen || (!ready && !pointer)) return;
+        // The app's own player can close before the page answers.
+        JSONObject own = video == null ? null : new JSONObject();
+        try {
+            if (own != null) video.describe(own);
+        } catch (JSONException impossible) { throw new AssertionError(impossible); }
+        long pending = resumeAt;
+        web.evaluateJavascript("window.rezkaTV && window.rezkaTV('progress')", result -> {
+            try {
+                JSONObject state = new JSONObject(result);
+                JSONObject source = own != null ? own : state;
+                double position = own == null && pending > 0 ? pending / 1000.0 : source.optDouble("position", 0);
+                Progress current = read(state, position, source.optDouble("duration", 0));
+                if (current == null || position <= 0) return;
+                progress = current;
+                current.save(this, getIntent().getStringExtra("url"));
+            } catch (JSONException ignored) { /* The page is loading. */ }
+        });
+    }
 
     private void labelPlayer() {
         playerChoice.setText(!ownPlayer ? R.string.player_site
@@ -279,7 +373,7 @@ public class PlayerActivity extends Activity {
                 Diagnostics.add(getString(R.string.player_state, name, state.optInt("width"),
                         state.optInt("height"), ahead, state.optInt("dropped")));
             } catch (JSONException ignored) { /* Embedded player or no video. */ }
-            Diagnostics.show(this, host);
+            Diagnostics.show(this, host, this::trace);
         });
     }
 
@@ -310,11 +404,13 @@ public class PlayerActivity extends Activity {
         root.removeView(video);
         video.release();
         video = null;
+        loads.dropOwnPlayer();
     }
 
     private void openVideo() {
         closeVideo();
         opening = true;
+        Diagnostics.debug("Свой плеер · поиск адреса видео");
         findSource(++openGeneration);
     }
 
@@ -341,8 +437,9 @@ public class PlayerActivity extends Activity {
             }
             opening = false;
             Diagnostics.add("Свой плеер · открытие");
+            Diagnostics.debug("Адрес видео · " + ResourceLoads.describe(source.optString("url"), "файл"));
             video = new VideoPlayer(this, source.optString("url"), getIntent().getStringExtra("host"),
-                    web.getSettings().getUserAgentString(), resumeAt, reason -> {
+                    web.getSettings().getUserAgentString(), resumeAt, loads, reason -> {
                 // Let the player finish reporting the error before releasing it.
                 root.post(() -> { if (!isDestroyed() && generation == openGeneration) useSitePlayer(reason); });
             });
@@ -595,6 +692,81 @@ public class PlayerActivity extends Activity {
         root.addView(volumeLabel, params);
     }
 
+    private void buildDebugPanel() {
+        debugPanel = text("", 13);
+        debugPanel.setSingleLine(false);
+        debugPanel.setTextColor(0xffd7e2f2);
+        debugPanel.setPadding(dp(12), dp(8), dp(12), dp(8));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xcc090e19);
+        background.setCornerRadius(dp(8));
+        debugPanel.setBackground(background);
+        debugPanel.setVisibility(View.GONE);
+        // The details take the right side of the screen.
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                getResources().getDisplayMetrics().widthPixels / 2, -2, Gravity.TOP | Gravity.START);
+        params.leftMargin = dp(36);
+        params.topMargin = dp(24);
+        root.addView(debugPanel, params);
+    }
+
+    private boolean loadingVideo() {
+        return !ready || opening || (video != null && !video.hasFrame()) || buffering.getVisibility() == View.VISIBLE
+                || (posterDeadline != 0 && loading.getVisibility() == View.VISIBLE);
+    }
+
+    /** Collects the page's requests and shows them while the video loads. Runs only in the debug mode. */
+    private void trace() {
+        root.removeCallbacks(trace);
+        if (!resumed || isDestroyed()) return;
+        if (!Diagnostics.debugging()) {
+            debugPanel.setVisibility(View.GONE);
+            loads.clear(SystemClock.uptimeMillis());
+            return;
+        }
+        int generation = loads.generation();
+        web.evaluateJavascript(traceScript, result -> {
+            // A report requested before the list was cleared belongs to the previous video.
+            if (isDestroyed() || !Diagnostics.debugging() || generation != loads.generation()) return;
+            long now = SystemClock.uptimeMillis();
+            try {
+                JSONObject page = new JSONObject(result);
+                JSONArray finished = page.getJSONArray("loads");
+                for (int i = 0; i < finished.length(); i++) {
+                    JSONObject load = finished.getJSONObject(i);
+                    String link = load.getString("url");
+                    loads.finished(link, ResourceLoads.describe(link, ResourceLoads.initiator(load.optString("type"))),
+                            now - load.optLong("ago"), load.optLong("time"), load.optLong("size"));
+                }
+                String state = describeVideos(page);
+                if (!state.equals(videoState)) Diagnostics.debug(state);
+                videoState = state;
+            } catch (JSONException ignored) { /* The page is being replaced. */ }
+        });
+        boolean show = loadingVideo() && !pointer;
+        if (show) {
+            debugPanel.setText(loads.text());
+            if (debugPanel.getVisibility() != View.VISIBLE) debugPanel.bringToFront();
+        }
+        debugPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+        root.postDelayed(trace, 500);
+    }
+
+    private static String describeVideos(JSONObject page) throws JSONException {
+        JSONArray videos = page.getJSONArray("videos");
+        StringBuilder text = new StringBuilder("Видео на странице: " + videos.length()
+                + " · встроенных страниц: " + page.optInt("frames"));
+        for (int i = 0; i < videos.length(); i++) {
+            JSONObject state = videos.getJSONObject(i);
+            text.append(" · ").append(state.optInt("width")).append('×').append(state.optInt("height"))
+                    .append(", readyState ").append(state.optInt("ready"))
+                    .append(", networkState ").append(state.optInt("network"))
+                    .append(state.optBoolean("paused") ? ", пауза" : ", играет");
+            if (state.optInt("error") != 0) text.append(", ошибка ").append(state.optInt("error"));
+        }
+        return text.toString();
+    }
+
     private void adjustVolume(int delta) {
         int generation = ++volumeGeneration;
         playback("volume", delta, result -> {
@@ -664,6 +836,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void showPanel(boolean paused) {
+        saveProgress();
         pausedMenu = paused;
         clearPlaybackOverlay();
         pointer = false;
@@ -728,7 +901,13 @@ public class PlayerActivity extends Activity {
                 restorePlayback = null;
                 episodeChoices = state.optJSONArray("episodeChoices");
                 pagePosition = state.optInt("position");
+                finishRestoring(state);
                 if (video != null) video.describe(state);
+                else if (resumeAt > 0 && !state.optBoolean("playing")) {
+                    // Show where playback will continue.
+                    state.put("position", resumeAt / 1000.0);
+                    if (state.optDouble("duration", 0) <= 0 && progress != null) state.put("duration", progress.duration);
+                }
                 String label = state.optString("episodeLabel");
                 panelEpisode.setText(label);
                 panelEpisode.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
@@ -826,6 +1005,8 @@ public class PlayerActivity extends Activity {
     /** Remembers the playback state, closes the app's player and selects the option on the page. */
     private void change(int group, int index, int selection) {
         boolean episode = group == 1 || group == 2;
+        Diagnostics.debug("Выбор · " + groups[group] + " · вариант " + (index + 1));
+        loads.clear(SystemClock.uptimeMillis());
         if (video != null) {
             if (!episode) resumeAt = video.position();
             reopen = episode || !video.paused();
@@ -933,6 +1114,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void control(String command, int seconds) {
+        Diagnostics.debug("Команда · " + command + (seconds == 0 ? "" : " " + seconds) + (ready ? "" : " · плеер не готов"));
         if (!ready) {
             // Pressing OK again on Страница would open a page that is still loading.
             if (!LOADING_HINT.contentEquals(note.getText())) original.requestFocus();
@@ -950,7 +1132,10 @@ public class PlayerActivity extends Activity {
         }
         if (opening) return;
         boolean starts = "play".equals(command) || "toggle".equals(command);
-        if (starts) playStarted = SystemClock.uptimeMillis();
+        if (starts) {
+            started = true;
+            playStarted = SystemClock.uptimeMillis();
+        }
         if (starts && ownPlayer && !ownFailed && video == null) {
             openVideo();
             return;
@@ -1109,8 +1294,11 @@ public class PlayerActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        Diagnostics.debug("Экран видео · приостановлен");
         hideDetails();
         if (web != null) {
+            root.removeCallbacks(save);
+            saveProgress();
             clearPlaybackOverlay();
             panel.removeCallbacks(poll);
             if (opening) closeVideo();
@@ -1127,14 +1315,17 @@ public class PlayerActivity extends Activity {
         resumed = true;
         if (web != null) {
             web.onResume();
+            root.postDelayed(save, SAVE_MILLIS);
             if (ready && !pointer && panel.getVisibility() != View.VISIBLE) control("playback", 0);
             else refreshPanel();
+            trace();
         }
     }
 
     @Override protected void onDestroy() {
         if (web != null) {
             cursor.removeCallbacks(hide);
+            root.removeCallbacks(trace);
             exitFullscreen();
             closeVideo();
             root.removeView(web);
