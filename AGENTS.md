@@ -63,7 +63,7 @@ An APK signed with a different key cannot replace the installed app. Uninstallin
 
 Run device tests on **Android 11 (API 30) with Android System WebView 159.0.8154.107**. A pass on another version doesn't replace this check. The `./dev emulator` image is Android 14 with WebView 113, where the site can load video differently, and CI uses Android 13.
 
-On the maintainer's Mac, `~/Dev/android-env/bin/rezka11` starts the `Rezka_API_30` emulator as `emulator-5582`, checks both versions and opens the installed app. It uses ADB server port 5041. Elsewhere, prepare a device with the same versions. Confirm them before testing:
+On the maintainer's Mac, `~/Dev/android-env/bin/rezka11` starts the `Rezka_API_30` emulator as `emulator-5582`, checks both versions and opens the installed app. It uses ADB server port 5041. Elsewhere, prepare a device with the same versions. Confirm them before testing. An emulator that has run for hours can start sound, and so playback, several seconds late. Restart it if playback tests time out:
 
 ```sh
 export ANDROID_ADB_SERVER_PORT=5041   # Only for the maintainer's emulators

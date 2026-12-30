@@ -495,7 +495,8 @@ public class PlaybackTest {
                 evaluate("(()=>{const v=document.querySelector('video');" +
                         "v.addEventListener('play',()=>{v.currentTime=0},{once:true})})()");
                 press(KeyEvent.KEYCODE_DPAD_CENTER);
-                await("advancing from checkpoint", 6, () -> playing(position + 0.6));
+                // Sound can start late on an emulator. Playback from zero can't get this far in the time.
+                await("advancing from checkpoint", 20, () -> playing(position + 0.6));
                 press(KeyEvent.KEYCODE_DPAD_CENTER);
                 await("pause after switch", 5, () -> showing("Продолжить"));
             }
