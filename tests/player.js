@@ -485,6 +485,18 @@ async function checkPlayer() {
     tv('source');
     now += 30000;
     if (tv('source') !== null) throw Error('give up on a page that never loads');
+    // The viewer leaves during a search and tries again after a while.
+    reselect('interrupted', NaN);
+    if (!tv('source', true).pending) throw Error('start a search');
+    now += 60000;
+    video.duration = 60;
+    manifest('https://cdn.example/interrupted.m3u8', 60);
+    if (!tv('source', true).pending) throw Error('an interrupted search must not limit the next one');
+    await settle();
+    const reopened = tv('source', false);
+    if (reopened.url !== 'https://cdn.example/interrupted.m3u8') throw Error('finish the new search');
+    if (JSON.stringify(reopened.episode) !== JSON.stringify(tv('status').episodeChoices))
+        throw Error('name the episode of the address');
     qualities = ['1080p Premium'];
     if (tv('source') !== 'blocked') throw Error('no address for paid only');
     qualities = [];

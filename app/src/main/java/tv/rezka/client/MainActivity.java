@@ -408,6 +408,11 @@ public class MainActivity extends Activity {
                     readSuggestions(view, 0);
                 }
 
+                @Override void onPageLost(WebView view) {
+                    if (view == preview) message("Подсказки недоступны");
+                    else super.onPageLost(view);
+                }
+
                 @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
                                                           WebResourceResponse response) {
                     if (view == preview && request.isForMainFrame()) message("Подсказки недоступны");
@@ -556,6 +561,15 @@ public class MainActivity extends Activity {
                 if (request.isForMainFrame()) httpError = response.getStatusCode();
             }
 
+            @Override void onPageLost(WebView view) {
+                if (view != browser) {
+                    super.onPageLost(view);
+                    return;
+                }
+                fail("Страница закрыта системой. Нажмите «Обновить» для повторной загрузки.");
+                refresh.requestFocus();
+            }
+
             private void showPage(WebView view, String message) {
                 status.setText((httpError == 0 ? "" : "HTTP " + httpError + " · ") + message);
                 if (view.getVisibility() != View.VISIBLE) {
@@ -635,13 +649,15 @@ public class MainActivity extends Activity {
                         items = result.getJSONArray("items");
                         Diagnostics.add("Карточек найдено: " + result.optInt("count") + " · показано: " + items.length());
                         next = result.optString("next");
+                        if (result.optInt("count") > 0 && host.equals(Site.origin(next)) && !next.equals(current))
+                            more.setVisibility(View.VISIBLE);
                         if (items.length() == 0) {
+                            // Later pages can still have free results.
+                            if (more.getVisibility() == View.VISIBLE) more.requestFocus();
                             fail(result.optInt("count") > 0 ? "Нет бесплатных результатов" :
                                     "Ничего не найдено или каталог недоступен. Проверьте адрес.");
                             return;
                         }
-                        if (host.equals(Site.origin(next)) && !next.equals(current))
-                            more.setVisibility(View.VISIBLE);
                         status.setText("Страница " + (pages.size() + 1) + "     •     " + items.length() + " видео");
                         disposeBrowser();
                         grid.setAdapter(new Cards());

@@ -120,6 +120,9 @@
         const [, season, episode] = selected;
         return season && episode ? 'Сезон ' + season + ' · Серия ' + episode : '';
     }
+    function episodeChoices(selected) {
+        return episodeLabel(selected) ? selected.slice(1) : null;
+    }
     // A translation may navigate to a new page with season 1 selected. Restore one
     // menu at a time because changing the season replaces the episode list.
     function restoreEpisode(groups, choices) {
@@ -241,7 +244,9 @@
         const only = found.length === 1 && !(found[0].length >= 0) ? found[0].url : '';
         return only && Date.now() - checks.get(only) >= CHECK_TIMEOUT ? only : '';
     }
-    function source(video) {
+    // The app stops asking when the viewer leaves, so its first request starts a new search.
+    function source(video, first) {
+        if (first) search = null;
         if (!prepare()) return 'blocked';
         if (!video) return null;
         const step = searchStep(video);
@@ -256,7 +261,7 @@
         resolved = {src: mediaSrc(video), url};
         appPlays = true;
         if (!video.paused) video.pause();
-        return {url};
+        return {url, episode: episodeChoices(selection(selectors.map((_, i) => options(i))))};
     }
     // The app sets the place to return to before it installs this script. The site can load episodes
     // and streams after each choice, so later choices wait and are checked again.
@@ -614,7 +619,7 @@
             return !!item;
         }
         const video = selectVideo(box);
-        if (action === 'source') return source(video);
+        if (action === 'source') return source(video, group);
         if (video && !video.paused) displayVideo(video);
         if (picture && !picture.isConnected) displayVideo(null);
         const blocked = (action === 'status' || action === 'play' ||
@@ -633,14 +638,14 @@
             // The app's own player opens at the position itself.
             if (nativePlayer && playable) resume = null;
             const saved = index || resume;
-            const episodeChoices = episodeLabel(selected) ? selected.slice(1) : null;
-            const sameEpisode = !group || (episodeChoices && episodeChoices.every((label, i) => label === group[i]));
+            const episode = episodeChoices(selected);
+            const sameEpisode = !group || (episode && episode.every((label, i) => label === group[i]));
             if (saved && video && !video.paused && (!playable || !sameEpisode || saved.paused)) video.pause();
             const restoring = playable && restoreEpisode(groups, group);
             const ready = playable && !restoring && (nativePlayer || !sameEpisode || restorePosition(video, saved));
             if (ready) resume = null;
             return {
-                ready, restoring: restoring || !!restore, keys: activeKeys(), episodeChoices, blocked, paidOnly: paidOnly(), regionBlocked: region,
+                ready, restoring: restoring || !!restore, keys: activeKeys(), episodeChoices: episode, blocked, paidOnly: paidOnly(), regionBlocked: region,
                 mediaError: !!video && !!video.error,
                 groups: groups.map(items => items.length), selected,
                 episodeLabel: blocked ? '' : episodeLabel(selected),

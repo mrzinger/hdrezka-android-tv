@@ -138,6 +138,51 @@ public class SitePageTest {
         assertFalse("The player waited for the image. " + site.events, site.finished);
     }
 
+    /** Opens the catalog on a generated page instead of the site. */
+    private void openCatalog(String html) {
+        preferences().edit().putString("host", HOST).commit();
+        launch(new Intent(device.getTargetContext(), MainActivity.class));
+        site = new Fixture("/none", "", "/home", html);
+        device.runOnMainSync(() -> {
+            find(TextView.class, view -> "Обновить".contentEquals(String.valueOf(view.getContentDescription())))
+                    .performClick();
+            WebView web = find(WebView.class, view -> true);
+            site.attach(web);
+            web.loadUrl(HOST + "/home");
+        });
+    }
+
+    @Test public void offersNextPageWhenEveryCardIsPaid() {
+        openCatalog("<html><body><div class=\"b-content__inline_item\"><i class=\"b-prem_label\"></i>" +
+                "<div class=\"b-content__inline_item-link\"><a href=\"/films/1.html\">Sample</a></div></div>" +
+                "<a rel=\"next\" href=\"/page/2/\">2</a></body></html>");
+        await("empty page", 30, () -> note("Нет бесплатных результатов"));
+        await("next page button", 5, () -> shown(TextView.class, view ->
+                "Далее".contentEquals(String.valueOf(view.getContentDescription())) && view.hasFocus()));
+    }
+
+    @Test public void catalogSurvivesTheEndOfItsPageProcess() {
+        openCatalog(SITE + "<script src=\"/slow.js\"></script></body></html>");
+        await("site page", 30, () -> site.opened);
+        device.runOnMainSync(() -> find(WebView.class, view -> true).loadUrl("chrome://crash"));
+        await("message", 20, () -> note("Страница закрыта системой"));
+    }
+
+    @Test public void reportsBlockedRedirectOfTitle() {
+        launch(new Intent(device.getTargetContext(), PlayerActivity.class).putExtra("title", "Sample")
+                .putExtra("host", HOST).putExtra("url", HOST + "/title"));
+        site = new Fixture("/none", "", "/moved",
+                "<html><body><script>location.href='https://mirror.invalid/title'</script></body></html>");
+        device.runOnMainSync(() -> {
+            WebView web = find(WebView.class, view -> true);
+            site.attach(web);
+            web.loadUrl(HOST + "/moved");
+        });
+        await("message", 20, () -> note("Переход заблокирован"));
+        assertTrue("No page button. " + trace(), shown(TextView.class, view ->
+                "Страница".contentEquals(((TextView) view).getText()) && view.hasFocus()));
+    }
+
     private void launch(Intent intent) {
         device.setInTouchMode(false);
         screen = device.startActivitySync(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -192,6 +237,10 @@ public class SitePageTest {
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             return client.shouldOverrideUrlLoading(view, request);
+        }
+
+        @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+            return client.onRenderProcessGone(view, detail);
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
