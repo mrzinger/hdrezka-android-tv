@@ -162,8 +162,12 @@
     }
     // The app can play the stream itself. It needs the address behind the selected video: a direct
     // one on the element, or for a blob the playlist that a script requested for it.
-    let appPlays = false, waiting = null, resolved = null, deadline = null;
+    let appPlays = false, waiting = null, resolved = null, search = null;
     const SOURCE_TIMEOUT = 10000;
+    // The site's server can stall a playlist for many seconds. Its own player would wait just as long.
+    const LOAD_TIMEOUT = 30000;
+    // How long to wait for the length check of the only playlist that can belong to the video.
+    const CHECK_TIMEOUT = 1500;
     const playlists = [], lengths = new Map();
     if (typeof PerformanceObserver === 'function') {
         new PerformanceObserver(list => list.getEntries().forEach(entry => {
@@ -187,18 +191,24 @@
     function expectSource() {
         const video = selectVideo(stage());
         waiting = {src: mediaSrc(video), address: address(video), since: performance.now()};
-        deadline = null;
+        search = null;
     }
-    // Returns a playlist's length in seconds, or undefined while it loads. Unreadable ones match nothing.
+    // Returns a playlist's length in seconds, undefined while it loads, or NaN if it can't be read.
     function playlistLength(url) {
         if (!lengths.has(url)) {
             lengths.set(url, undefined);
-            window.fetch(url, {credentials: 'omit'}).then(r => r.ok ? r.text() : '').then(text => {
+            window.fetch(url, {credentials: 'omit'}).then(r => r.ok ? r.text() : Promise.reject()).then(text => {
                 const parts = text.match(/^#EXTINF:[\d.]+/gm) || [];
                 lengths.set(url, parts.reduce((sum, part) => sum + Number(part.slice(8)), 0));
-            }).catch(() => lengths.set(url, 0));
+            }).catch(() => lengths.set(url, NaN));
         }
         return lengths.get(url);
+    }
+    // Names what the search waits for. Each step has its own time limit.
+    function searchStep(video) {
+        const src = mediaSrc(video);
+        if (waiting && src === waiting.src) return 'switch';
+        return /^blob:/i.test(src) && !(video.duration > 0) ? 'load' : 'match';
     }
     // Returns the address, '' while it is not known yet, or null when several playlists fit the video.
     function findSource(video) {
@@ -211,20 +221,23 @@
         const urls = new Set(playlists.filter(item => !waiting ||
             (item.time >= waiting.since && item.url !== waiting.address)).map(item => item.url));
         const found = Array.from(urls).map(url => ({url, length: playlistLength(url)}));
-        if (found.some(item => item.length === undefined)) return '';
         const matches = found.filter(item => item.length > 0 && Math.abs(item.length - video.duration) <= 1);
         if (matches.length > 1) return null;
-        return matches.length ? matches[0].url : '';
+        const unchecked = found.filter(item => item.length === undefined);
+        if (matches.length) return unchecked.length ? '' : matches[0].url;
+        // The video has loaded, so the only playlist left is its own even if the check stalls or fails.
+        const possible = found.filter(item => item.length === undefined || Number.isNaN(item.length));
+        return possible.length === 1 && Date.now() - search.since >= CHECK_TIMEOUT ? possible[0].url : '';
     }
     function source(video) {
         if (!prepare()) return 'blocked';
         if (!video) return null;
+        const step = searchStep(video);
+        if (!search || search.step !== step) search = {step, since: Date.now()};
         const url = findSource(video);
-        if (url === '') {
-            if (deadline === null) deadline = Date.now() + SOURCE_TIMEOUT;
-            if (Date.now() < deadline) return {pending: true};
-        }
-        waiting = deadline = null;
+        if (url === '' && Date.now() - search.since < (step === 'load' ? LOAD_TIMEOUT : SOURCE_TIMEOUT))
+            return {pending: true};
+        waiting = search = null;
         if (!url) return null;
         resolved = {src: mediaSrc(video), url};
         appPlays = true;
