@@ -87,9 +87,34 @@ function checkBreak(tv) {
         video.paused = false;
         emit('playing', video);
     }
+    tv('page');
+    for (const ended of [true, false]) {
+        // Equal lengths ensure the ended flag alone is enough to release the old video.
+        const duration = ended ? 60 : 15;
+        const preRoll = Object.assign({}, video, {duration, currentTime: 0});
+        videos = [preRoll];
+        tv('play');
+        Object.assign(preRoll, {paused: true, ended, currentTime: ended ? duration : 12});
+        Object.assign(video, {paused: false, currentTime: 5, duration: 60});
+        videos = [preRoll, video];
+        tv('seek', 10);
+        if (video.currentTime !== 15 || preRoll.currentTime !== (ended ? duration : 12))
+            throw Error('seek the main film after a ' + (ended ? 'finished' : 'paused') + ' pre-roll');
+        tv('page');
+    }
+    begin();
+    video.currentTime = 35;
+    emit('timeupdate', video);
+    reload();
+    if (tv('seek', 10) !== false) throw Error('reject a first seek without a reliable position');
+    load();
+    if (video.currentTime !== 0) throw Error('do not enforce a fabricated checkpoint');
     begin();
     let result = tv('seek', 10);
     if (result.paused || result.position !== 15 || result.duration !== 60) throw Error('seek the film during a break');
+    Object.assign(interlude, {duration: 15, readyState: 4});
+    if (tv('seek', 1).position !== 16 || tv('seek', -1).position !== 15)
+        throw Error('keep seeking the film once the shorter break loads');
     if (!video.paused || interlude.currentTime !== 0) throw Error('do not skip the break');
     reload();
     result = tv('seek', 10);

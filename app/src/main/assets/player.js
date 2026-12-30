@@ -149,7 +149,10 @@
         return film;
     }
     function interrupted(video) {
-        return !!film && film.video !== video && film.video.isConnected && film.video.paused;
+        if (!film || film.video === video || !film.video.isConnected || !film.video.paused || film.video.ended)
+            return false;
+        // A paused pre-roll can remain connected when the longer main feature starts.
+        return !(Number.isFinite(video.duration) && video.duration > film.duration);
     }
     function keepPaused(event) {
         if (film && film.held && event.target === film.video && !film.video.paused) film.video.pause();
@@ -161,7 +164,8 @@
         const duration = loaded ? target.duration : known;
         if (!Number.isFinite(duration) || duration <= 0) return false;
         // A new source starts at the checkpoint once it loads.
-        const from = loaded ? target.currentTime : checkpoint && checkpoint.video === target ? checkpoint.target : 0;
+        if (!loaded && (!checkpoint || checkpoint.video !== target)) return false;
+        const from = loaded ? target.currentTime : checkpoint.target;
         const position = Math.max(0, Math.min(duration, from + offset));
         checkpoint = {video: target, target: position, retries: 0};
         if (loaded) target.currentTime = position;
