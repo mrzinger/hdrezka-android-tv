@@ -17,6 +17,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.ImageView;
 import android.widget.TextView;
 import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
@@ -28,6 +29,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -111,14 +113,18 @@ public class PlaybackTest {
         assertEquals("Duration", 60, own().getDouble("duration"), 1);
 
         press(KeyEvent.KEYCODE_DPAD_CENTER);
+        assertTrue("Pause icon flashes", flashing("Пауза"));
         await("pause", 10, () -> own().getBoolean("paused"));
+        await("pause icon fades", 5, () -> !flashing("Пауза"));
         await("paused menu", 10, () -> showing("Пауза"));
         double paused = own().getDouble("position");
         SystemClock.sleep(1500);
         assertEquals("Position while paused", paused, own().getDouble("position"), 0.25);
 
         press(KeyEvent.KEYCODE_DPAD_CENTER);
+        assertTrue("Play icon flashes", flashing("Воспроизведение"));
         await("resume", 15, () -> ownPlaying(paused + 0.5));
+        await("play icon fades", 5, () -> !flashing("Воспроизведение"));
         double start = own().getDouble("position");
         press(KeyEvent.KEYCODE_DPAD_RIGHT);
         await("ten-second seek", 7, () -> own().getDouble("position") >= start + 10);
@@ -364,6 +370,17 @@ public class PlaybackTest {
         device.runOnMainSync(() -> {
             TextView match = find(player.getWindow().getDecorView(), TextView.class, text);
             found[0] = match != null && match.isShown();
+        });
+        return found[0];
+    }
+
+    private boolean flashing(String description) {
+        boolean[] found = {false};
+        device.runOnMainSync(() -> {
+            ArrayList<View> matches = new ArrayList<>();
+            player.getWindow().getDecorView().findViewsWithText(matches, description,
+                    View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            for (View match : matches) if (match instanceof ImageView && match.isShown()) found[0] = true;
         });
         return found[0];
     }

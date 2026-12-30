@@ -19,6 +19,8 @@ public class PlayerActivity extends Activity {
     private LinearLayout loading;
     private TextView episodeLabel, panelEpisode;
     private ImageView poster;
+    /** Flashes the play or pause icon after a remote press. */
+    private ImageView playbackBadge;
     /** The last frame of the video being replaced by another audio track or quality. */
     private ImageView still;
     private long posterDeadline;
@@ -123,6 +125,7 @@ public class PlayerActivity extends Activity {
                 buffering.bringToFront();
                 playbackTimeline.bringToFront();
                 seekLabel.bringToFront();
+                playbackBadge.bringToFront();
                 volumeLabel.bringToFront();
                 cursor.bringToFront();
                 if (pointer) move(0, 0, true);
@@ -568,12 +571,15 @@ public class PlayerActivity extends Activity {
         seekLabel = text("", 21);
         seekLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         seekLabel.setGravity(Gravity.CENTER);
-        GradientDrawable badge = new GradientDrawable();
-        badge.setShape(GradientDrawable.OVAL);
-        badge.setColor(0xaa090e19);
-        seekLabel.setBackground(badge);
+        seekLabel.setBackground(badge());
         seekLabel.setVisibility(View.GONE);
         root.addView(seekLabel, new FrameLayout.LayoutParams(dp(124), dp(124), Gravity.CENTER));
+
+        playbackBadge = new ImageView(this);
+        playbackBadge.setPadding(dp(34), dp(34), dp(34), dp(34));
+        playbackBadge.setBackground(badge());
+        playbackBadge.setVisibility(View.GONE);
+        root.addView(playbackBadge, new FrameLayout.LayoutParams(dp(124), dp(124), Gravity.CENTER));
 
         volumeLabel = text("", 18);
         volumeLabel.setGravity(Gravity.CENTER);
@@ -586,6 +592,13 @@ public class PlayerActivity extends Activity {
         params.topMargin = dp(28);
         volumeLabel.setPadding(dp(20), 0, dp(20), 0);
         root.addView(volumeLabel, params);
+    }
+
+    private GradientDrawable badge() {
+        GradientDrawable badge = new GradientDrawable();
+        badge.setShape(GradientDrawable.OVAL);
+        badge.setColor(0xaa090e19);
+        return badge;
     }
 
     private void adjustVolume(int delta) {
@@ -609,13 +622,24 @@ public class PlayerActivity extends Activity {
                 .withEndAction(() -> view.setVisibility(View.GONE)).start();
     }
 
-    private void updatePlaybackOverlay(int seconds, JSONObject state) throws JSONException {
+    private void flashPlayback(boolean paused) {
+        playbackBadge.setImageResource(paused ? R.drawable.menu_pause : R.drawable.menu_play);
+        playbackBadge.setContentDescription(paused ? "Пауза" : "Воспроизведение");
+        // Pausing opens the menu, which would cover the badge.
+        playbackBadge.bringToFront();
+        flash(playbackBadge, 300);
+    }
+
+    private void updatePlaybackOverlay(String command, int seconds, JSONObject state) throws JSONException {
+        boolean pressed = "play".equals(command) || "pause".equals(command) || "toggle".equals(command);
         if (state.getBoolean("paused")) {
             showPanel(true);
+            if (pressed) flashPlayback(true);
             return;
         }
         clearPlaybackOverlay();
         buffering.postDelayed(checkBuffering, 500);
+        if (pressed) flashPlayback(false);
         if (seconds == 0) return;
         playbackTimeline.update(state, false);
         seekLabel.setText(getString(R.string.seek_offset, seconds > 0 ? "+" : "−", Math.abs(seconds)));
@@ -629,7 +653,7 @@ public class PlayerActivity extends Activity {
         volumeGeneration++;
         buffering.removeCallbacks(checkBuffering);
         buffering.setVisibility(View.GONE);
-        for (View view : new View[]{playbackTimeline, seekLabel, volumeLabel}) {
+        for (View view : new View[]{playbackTimeline, seekLabel, playbackBadge, volumeLabel}) {
             view.animate().cancel();
             view.setVisibility(View.GONE);
         }
@@ -953,7 +977,7 @@ public class PlayerActivity extends Activity {
             if (isDestroyed() || !resumed || pointer || generation != overlayGeneration) return;
             if (result != null && result.startsWith("{")) {
                 try {
-                    updatePlaybackOverlay(seconds, new JSONObject(result));
+                    updatePlaybackOverlay(command, seconds, new JSONObject(result));
                     return;
                 } catch (JSONException ignored) { /* Fall back to site controls. */ }
             }
