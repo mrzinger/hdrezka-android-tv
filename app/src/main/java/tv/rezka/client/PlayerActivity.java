@@ -21,6 +21,8 @@ public class PlayerActivity extends Activity {
     private ImageView poster;
     /** The last frame of the video being replaced by another audio track or quality. */
     private ImageView still;
+    /** Confirms a pause or resume, like seekLabel confirms a seek. */
+    private ImageView stateBadge;
     private long posterDeadline;
     private final Runnable checkFrame = this::checkFrame;
     private FrameLayout root;
@@ -178,6 +180,7 @@ public class PlayerActivity extends Activity {
                 buffering.bringToFront();
                 playbackTimeline.bringToFront();
                 seekLabel.bringToFront();
+                stateBadge.bringToFront();
                 volumeLabel.bringToFront();
                 debugPanel.bringToFront();
                 cursor.bringToFront();
@@ -699,12 +702,16 @@ public class PlayerActivity extends Activity {
         seekLabel = text("", 21);
         seekLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         seekLabel.setGravity(Gravity.CENTER);
-        GradientDrawable badge = new GradientDrawable();
-        badge.setShape(GradientDrawable.OVAL);
-        badge.setColor(0xaa090e19);
-        seekLabel.setBackground(badge);
-        seekLabel.setVisibility(View.GONE);
-        root.addView(seekLabel, new FrameLayout.LayoutParams(dp(124), dp(124), Gravity.CENTER));
+        stateBadge = new ImageView(this);
+        stateBadge.setPadding(dp(34), dp(34), dp(34), dp(34));
+        for (View view : new View[]{seekLabel, stateBadge}) {
+            GradientDrawable badge = new GradientDrawable();
+            badge.setShape(GradientDrawable.OVAL);
+            badge.setColor(0xaa090e19);
+            view.setBackground(badge);
+            view.setVisibility(View.GONE);
+            root.addView(view, new FrameLayout.LayoutParams(dp(124), dp(124), Gravity.CENTER));
+        }
 
         volumeLabel = text("", 18);
         volumeLabel.setGravity(Gravity.CENTER);
@@ -815,13 +822,24 @@ public class PlayerActivity extends Activity {
                 .withEndAction(() -> view.setVisibility(View.GONE)).start();
     }
 
-    private void updatePlaybackOverlay(int seconds, JSONObject state) throws JSONException {
+    private void flashState(int icon, String description) {
+        stateBadge.setImageResource(icon);
+        stateBadge.setContentDescription(description);
+        stateBadge.bringToFront();
+        flash(stateBadge, 300);
+    }
+
+    private void updatePlaybackOverlay(String command, int seconds, JSONObject state) throws JSONException {
         if (state.getBoolean("paused")) {
             showPanel(true);
+            if ("pause".equals(command) || "toggle".equals(command)) flashState(R.drawable.menu_pause, "Пауза");
             return;
         }
         clearPlaybackOverlay();
         buffering.postDelayed(checkBuffering, 500);
+        // While the first frame loads, the poster already answers the button.
+        if (("play".equals(command) || "toggle".equals(command)) && loading.getVisibility() != View.VISIBLE)
+            flashState(R.drawable.menu_play, "Воспроизведение");
         if (seconds == 0) return;
         playbackTimeline.update(state, false);
         seekLabel.setText(getString(R.string.seek_offset, seconds > 0 ? "+" : "−", Math.abs(seconds)));
@@ -835,7 +853,7 @@ public class PlayerActivity extends Activity {
         volumeGeneration++;
         buffering.removeCallbacks(checkBuffering);
         buffering.setVisibility(View.GONE);
-        for (View view : new View[]{playbackTimeline, seekLabel, volumeLabel}) {
+        for (View view : new View[]{playbackTimeline, seekLabel, stateBadge, volumeLabel}) {
             view.animate().cancel();
             view.setVisibility(View.GONE);
         }
@@ -1182,7 +1200,7 @@ public class PlayerActivity extends Activity {
             if (isDestroyed() || !resumed || pointer || generation != overlayGeneration) return;
             if (result != null && result.startsWith("{")) {
                 try {
-                    updatePlaybackOverlay(seconds, new JSONObject(result));
+                    updatePlaybackOverlay(command, seconds, new JSONObject(result));
                     return;
                 } catch (JSONException ignored) { /* Fall back to site controls. */ }
             }
