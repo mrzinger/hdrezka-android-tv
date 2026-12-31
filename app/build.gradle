@@ -24,8 +24,8 @@ android {
         minSdk 26
         targetSdk 35
         buildConfigField "String", "SOURCE_ID", "\"$sourceId\""
-        versionCode 11
-        versionName '1.4.2'
+        versionCode 12
+        versionName '1.5.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 }
