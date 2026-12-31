@@ -1102,7 +1102,8 @@ public class PlayerActivity extends Activity {
     }
 
     private void pick(int group, int index, int selection) {
-        web.evaluateJavascript("window.rezkaTV('pick'," + group + "," + index + ")", picked -> {
+        // A failed own player gets another try after the choice, so the page prepares for it as well.
+        web.evaluateJavascript("window.rezkaTV('pick'," + group + "," + index + "," + ownPlayer + ")", picked -> {
             if (isDestroyed() || !resumed || pointer || selection != navigation) return;
             if ("true".equals(picked)) {
                 ownFailed = false;

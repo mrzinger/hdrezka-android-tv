@@ -325,6 +325,25 @@ public class PlaybackTest {
         await("paused menu", 5, () -> own().getBoolean("paused") && showing("Пауза"));
     }
 
+    @Test public void ownPlayerKeepsEpisodeWhenAudioChanges() throws Exception {
+        openSeries(true);
+        chooseNext(3);
+        await("second season", 10, () -> showing("Сезон 2"));
+        chooseNext(4);
+        await("second episode", 10, () -> showing("Серия 2"));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        // Only the second episode of the second season is this short.
+        await("own playback", 40, () -> ownPlaying(1) && own().getDouble("duration") < 40);
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        await("seek", 15, () -> ownPlaying(11));
+        press(KeyEvent.KEYCODE_BACK);
+        chooseNext(2);
+        await("player closed", 10, () -> own().length() == 0);
+        await("the same episode", 40, () -> ownPlaying(11) && own().getDouble("duration") < 40);
+        // The length above proves the season. Its name is also on the poster's label, which hides.
+        await("menu", 10, () -> showing("Озвучка: Вторая") && showing("Серия 2"));
+    }
+
     @Test public void anotherEpisodeStartsFromTheBeginning() throws Exception {
         openSeries(true);
         chooseNext(3);

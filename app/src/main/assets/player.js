@@ -168,6 +168,12 @@
         if (film && film.held && event.target === film.video && !film.video.paused) film.video.pause();
     }
     for (const event of ['play', 'playing']) document.addEventListener(event, keepPaused, true);
+    // During a break, the time belongs to the film, not to the video that interrupts it.
+    function report(video) {
+        const state = playback(video);
+        if (interrupted(video)) Object.assign(state, {position: film.video.currentTime, duration: film.duration});
+        return state;
+    }
     function seek(video, offset) {
         const {video: target, duration: known} = follow(video);
         const loaded = target.readyState >= 1;
@@ -610,11 +616,11 @@
         }
         if (action === 'playback') {
             const video = selectVideo(box);
-            return video ? playback(video) : null;
+            return video ? report(video) : null;
         }
         if (action === 'progress') {
             const video = selectVideo(box);
-            return video ? Object.assign(playback(video), {keys: activeKeys()}) : {keys: activeKeys()};
+            return video ? Object.assign(report(video), {keys: activeKeys()}) : {keys: activeKeys()};
         }
         if (action === 'hasFrame') {
             const video = selectVideo(box);
@@ -640,13 +646,20 @@
             if (item) {
                 restore = resume = null;
                 const video = selectVideo(box);
+                const keys = activeKeys();
+                // A new track resets the episode after a while. The app's own player doesn't wait
+                // for the page's video, so return to the episode here.
+                if (nativePlayer && group === 0 && !item.active && keys[2])
+                    restore = {saved: keys, position: 0, keys: [item.key, keys[1], keys[2]], tries: [1, 0, 0], group,
+                        node: item.node, waited: 0, stable: 0, src: mediaSrc(video), from: mediaSrc(video),
+                        since: performance.now(), time: performance.now()};
                 if (group === 1 || group === 2) dropStill();
                 if (still) still.picked = true;
                 if (!item.active) {
                     expectSource();
                     if (video) pending = {group, label: item.label, video, source: video.currentSrc};
                 }
-                try { item.pick(); } catch (_) { pending = null; return false; }
+                try { item.pick(); } catch (_) { pending = restore = null; return false; }
                 if (group === QUALITY) preferred = item.label;
                 lastChoice = null;
             }
@@ -678,6 +691,7 @@
             const restoring = playable && restoreEpisode(groups, group);
             const ready = playable && !restoring && (nativePlayer || !sameEpisode || restorePosition(video, saved));
             if (ready) resume = null;
+            const time = video ? report(video) : {position: 0, duration: 0};
             return {
                 ready, restoring: restoring || !!restore, keys: activeKeys(), episodeChoices: episode, blocked, paidOnly: paidOnly(), regionBlocked: region,
                 mediaError: !!video && !!video.error,
@@ -686,8 +700,8 @@
                 hasFrame: hasFrame(video),
                 playing: !!video && !video.paused,
                 bufferedUntil: bufferedUntil(video),
-                position: video ? video.currentTime : 0,
-                duration: video && Number.isFinite(video.duration) ? video.duration : 0
+                position: time.position,
+                duration: time.duration
             };
         }
         if (blocked) return 'blocked';
@@ -699,15 +713,16 @@
             video.pause();
         } else if (video.currentSrc || video.src) {
             // Continue from where the app's own player stopped.
+            const {video: target} = follow(video);
             if (group > 0) {
-                if (video.readyState >= 1) video.currentTime = group;
-                else video.addEventListener('loadedmetadata', () => { video.currentTime = group; }, {once: true});
+                checkpoint = {video: target, target: group, retries: 0};
+                if (target.readyState >= 1) target.currentTime = group;
             }
             appPlays = false;
-            follow(video).held = false;
+            film.held = false;
             video.play().catch(() => {});
         } else return false;
-        return playback(video);
+        return report(video);
     };
     window.rezkaTV('status');
 })();

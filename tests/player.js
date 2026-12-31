@@ -135,6 +135,28 @@ function checkBreak(tv) {
     video.paused = false;
     emit('play', video);
     if (video.paused) throw Error('site controls can play');
+    tv('page');
+    begin();
+    Object.assign(interlude, {currentTime: 4, duration: 15, readyState: 4});
+    for (const action of ['progress', 'playback', 'status']) {
+        const state = tv(action);
+        if (state.position !== 5 || state.duration !== 60) throw Error('report the film during a break: ' + action);
+    }
+    if (tv('pause').position !== 5) throw Error('show the film when paused during a break');
+    reload();
+    load();
+    if (tv('progress').position !== 0) throw Error('report the film after a break');
+    // The site's player takes over from the app's own and starts with a break.
+    for (const readyState of [4, 0]) {
+        tv('page');
+        videos = [video];
+        Object.assign(video, {currentTime: 0, duration: readyState ? 60 : NaN, readyState, paused: true});
+        tv('play', 25);
+        reload();
+        load();
+        if (video.currentTime !== 25 || video.paused) throw Error('continue at the given position after a break');
+    }
+    tv('page');
     document.querySelector = query;
     Object.assign(video, {currentTime: 45, duration: 60, readyState: 4});
 }
@@ -689,6 +711,20 @@ function checkRestore() {
     build(['20///0', '2', '3/2'], 3000);
     if (!window.rezkaTV('pick', 0, 0) || window.rezkaTV('status').restoring)
         throw Error('a choice by the viewer stops restoring');
+
+    // The app's own player doesn't wait for the page's video, but the site still resets the episode.
+    for (const late of [0, 3000]) {
+        build(null, late);
+        window.rezkaTV('pick', 1, 1);
+        window.rezkaTV('pick', 2, 2);
+        site.clicks = [];
+        if (!window.rezkaTV('pick', 0, 1, true)) throw Error('change the track');
+        if (window.rezkaTV('status', ['2', '3'], null, true).ready) throw Error('wait for the new track');
+        if (!run(20)) throw Error('the track change must finish');
+        const state = window.rezkaTV('status', ['2', '3'], null, true);
+        if (!state.ready || state.keys.join() !== '20///0,2,3/2' || video.src !== 'video-2-3')
+            throw Error('keep the episode with another track: ' + site.clicks);
+    }
 
     build(null, 0);
     if (window.rezkaTV('status').restoring) throw Error('nothing saved');
