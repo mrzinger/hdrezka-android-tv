@@ -41,9 +41,11 @@ window.CDNPlayer = {
     }
 };
 var infoRows = [];
+var listeners = {};
+function emit(name, target) { (listeners[name] || []).forEach(callback => callback({type: name, target})); }
 var document = {
-    addEventListener: function () {},
-    documentElement: {classList: {toggle: function (name, value) {mode = value;}}},
+    addEventListener: function (name, callback) { (listeners[name] = listeners[name] || []).push(callback); },
+    documentElement: {classList: {toggle: function (name, value) {mode = value;}, contains: () => false}},
     createElement: function () { return {}; },
     head: { appendChild: function () {} },
     querySelector: function (sel) { return sel === 'video' ? video : null; },
@@ -57,6 +59,85 @@ var document = {
         return [];
     }
 };
+// The site's player pauses the film for a break in another video, then reloads the film and plays it.
+function checkBreak(tv) {
+    const query = document.querySelector;
+    const interlude = Object.assign({}, video, {src: '', currentTime: 0, duration: NaN, readyState: 0});
+    let videos = [video];
+    const box = {matches: () => false, querySelectorAll: sel => sel === 'video' ? videos : [], querySelector: () => null,
+        classList: {add() {}, remove() {}}, innerText: '', contains: () => true, scrollIntoView() {}};
+    document.querySelector = sel => sel === '#cdnplayer' ? box : null;
+    function begin() {
+        videos = [video];
+        Object.assign(video, {currentTime: 5, duration: 60, readyState: 4});
+        tv('play');
+        video.paused = true;
+        interlude.paused = false;
+        videos = [video, interlude];
+    }
+    function reload() {
+        videos = [video];
+        Object.assign(video, {currentTime: 0, duration: NaN, readyState: 0});
+        video.paused = false;
+        emit('play', video);
+    }
+    function load() {
+        Object.assign(video, {duration: 60, readyState: 4});
+        emit('loadedmetadata', video);
+        video.paused = false;
+        emit('playing', video);
+    }
+    tv('page');
+    for (const ended of [true, false]) {
+        // Equal lengths ensure the ended flag alone is enough to release the old video.
+        const duration = ended ? 60 : 15;
+        const preRoll = Object.assign({}, video, {duration, currentTime: 0});
+        videos = [preRoll];
+        tv('play');
+        Object.assign(preRoll, {paused: true, ended, currentTime: ended ? duration : 12});
+        Object.assign(video, {paused: false, currentTime: 5, duration: 60});
+        videos = [preRoll, video];
+        tv('seek', 10);
+        if (video.currentTime !== 15 || preRoll.currentTime !== (ended ? duration : 12))
+            throw Error('seek the main film after a ' + (ended ? 'finished' : 'paused') + ' pre-roll');
+        tv('page');
+    }
+    begin();
+    video.currentTime = 35;
+    emit('timeupdate', video);
+    reload();
+    if (tv('seek', 10) !== false) throw Error('reject a first seek without a reliable position');
+    load();
+    if (video.currentTime !== 0) throw Error('do not enforce a fabricated checkpoint');
+    begin();
+    let result = tv('seek', 10);
+    if (result.paused || result.position !== 15 || result.duration !== 60) throw Error('seek the film during a break');
+    Object.assign(interlude, {duration: 15, readyState: 4});
+    if (tv('seek', 1).position !== 16 || tv('seek', -1).position !== 15)
+        throw Error('keep seeking the film once the shorter break loads');
+    if (!video.paused || interlude.currentTime !== 0) throw Error('do not skip the break');
+    reload();
+    result = tv('seek', 10);
+    if (result.paused || result.position !== 25 || result.duration !== 60) throw Error('seek while the film reloads');
+    load();
+    if (video.paused || video.currentTime !== 25) throw Error('keep playing from the target after a break');
+    begin();
+    if (!tv('pause').paused || !interlude.paused) throw Error('pause during a break');
+    if (!tv('seek', 10).paused) throw Error('seek while paused during a break');
+    reload();
+    load();
+    if (!video.paused || video.currentTime !== 15) throw Error('stay paused after a break');
+    if (tv('play').paused) throw Error('resume after a break');
+    emit('playing', video);
+    if (video.paused) throw Error('release the pause');
+    tv('pause');
+    tv('page');
+    video.paused = false;
+    emit('play', video);
+    if (video.paused) throw Error('site controls can play');
+    document.querySelector = query;
+    Object.assign(video, {currentTime: 45, duration: 60, readyState: 4});
+}
 async function checkPlayer() {
     const tv = window.rezkaTV;
     // Loading the script already asked the site to switch, so replay a slow switch from the paid track.
@@ -349,6 +430,7 @@ async function checkPlayer() {
     if (!live.paused || live.duration !== 0) throw Error('pause without duration');
     if (tv('seek', -10) !== false) throw Error('unknown duration');
     video.duration = 60;
+    checkBreak(tv);
     // The app's own player reads the address the site's player uses.
     // The address must belong to the selected video, whose length matches its playlist.
     const lengths = {};

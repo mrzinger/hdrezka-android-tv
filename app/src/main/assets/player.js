@@ -150,6 +150,39 @@
     for (const event of ['loadedmetadata', 'seeked', 'timeupdate', 'playing'])
         document.addEventListener(event, protectPosition, true);
 
+    // The site's player interrupts the film for a break in a separate video, then can reload the
+    // film from the start and play it. Keep the position and pause the viewer asked for meanwhile.
+    let film = null;
+    function follow(video) {
+        if (!film || (film.video !== video && !interrupted(video))) film = {video, duration: 0, held: false};
+        if (Number.isFinite(film.video.duration)) film.duration = film.video.duration;
+        return film;
+    }
+    function interrupted(video) {
+        if (!film || film.video === video || !film.video.isConnected || !film.video.paused || film.video.ended)
+            return false;
+        // A paused pre-roll can remain connected when the longer main feature starts.
+        return !(Number.isFinite(video.duration) && video.duration > film.duration);
+    }
+    function keepPaused(event) {
+        if (film && film.held && event.target === film.video && !film.video.paused) film.video.pause();
+    }
+    for (const event of ['play', 'playing']) document.addEventListener(event, keepPaused, true);
+    function seek(video, offset) {
+        const {video: target, duration: known} = follow(video);
+        const loaded = target.readyState >= 1;
+        const duration = loaded ? target.duration : known;
+        if (!Number.isFinite(duration) || duration <= 0) return false;
+        // A new source starts at the checkpoint once it loads.
+        if (!loaded && (!checkpoint || checkpoint.video !== target)) return false;
+        const from = loaded ? target.currentTime : checkpoint.target;
+        const position = Math.max(0, Math.min(duration, from + offset));
+        checkpoint = {video: target, target: position, retries: 0};
+        if (loaded) target.currentTime = position;
+        // During a break, the film is paused even though the viewer is watching.
+        return Object.assign(playback(target), {paused: video.paused, position, duration});
+    }
+
     function restorePosition(video, saved) {
         if (!saved || !Number.isFinite(saved.position)) return true;
         if (video.seeking) return false;
@@ -162,6 +195,7 @@
         }
         checkpoint = {video, target, retries: 0};
         if (saved.paused && !video.paused) video.pause();
+        follow(video).held = !!saved.paused;
         if (!saved.paused && video.paused) video.play().catch(() => {});
         return true;
     }
@@ -562,7 +596,7 @@
     }
 
     window.rezkaTV = function (action, group, index, nativePlayer) {
-        if (action === 'pick' || action === 'seek' || action === 'page') checkpoint = null;
+        if (action === 'pick' || action === 'page') checkpoint = film = null;
         if (action === 'details') return details();
         const box = stage();
         if (action === 'volume') {
@@ -659,9 +693,9 @@
         if (blocked) return 'blocked';
         if (!video) return false;
         if (action === 'seek') {
-            if (!Number.isFinite(video.duration) || video.duration <= 0) return false;
-            video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + group));
+            return seek(video, group);
         } else if (action === 'pause' || (action === 'toggle' && !video.paused)) {
+            follow(video).held = true;
             video.pause();
         } else if (video.currentSrc || video.src) {
             // Continue from where the app's own player stopped.
@@ -670,6 +704,7 @@
                 else video.addEventListener('loadedmetadata', () => { video.currentTime = group; }, {once: true});
             }
             appPlays = false;
+            follow(video).held = false;
             video.play().catch(() => {});
         } else return false;
         return playback(video);

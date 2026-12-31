@@ -63,6 +63,11 @@ final class Site {
             return blocked;
         }
 
+        /** Runs in the debug mode when a file of the page fails to load. */
+        void onResourceFailed(String url, String reason) {
+            Diagnostics.debug("✕ " + ResourceLoads.describe(url, "файл") + " · " + reason);
+        }
+
         /** Runs once the page can be read, often long before onPageFinished, which waits for every image. */
         void onPageReadable(WebView view) {}
 
@@ -116,10 +121,14 @@ final class Site {
                                                   WebResourceResponse response) {
             if (request.isForMainFrame()) Diagnostics.add("HTTP " + response.getStatusCode()
                     + " · " + origin(request.getUrl().toString()));
+            else if (Diagnostics.debugging())
+                onResourceFailed(request.getUrl().toString(), "HTTP " + response.getStatusCode());
         }
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame()) Diagnostics.add(Diagnostics.error(error.getErrorCode(), error.getDescription()));
+            String reason = Diagnostics.error(error.getErrorCode(), error.getDescription());
+            if (request.isForMainFrame()) Diagnostics.add(reason);
+            else if (Diagnostics.debugging()) onResourceFailed(request.getUrl().toString(), reason);
         }
 
         @Override public void onReceivedSslError(WebView view, SslErrorHandler handler,
