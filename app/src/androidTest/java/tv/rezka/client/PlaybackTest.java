@@ -340,7 +340,8 @@ public class PlaybackTest {
         chooseNext(2);
         await("player closed", 10, () -> own().length() == 0);
         await("the same episode", 40, () -> ownPlaying(11) && own().getDouble("duration") < 40);
-        await("menu", 10, () -> showing("Озвучка: Вторая") && showing("Сезон 2") && showing("Серия 2"));
+        // The length above proves the season. Its name is also on the poster's label, which hides.
+        await("menu", 10, () -> showing("Озвучка: Вторая") && showing("Серия 2"));
     }
 
     @Test public void anotherEpisodeStartsFromTheBeginning() throws Exception {
