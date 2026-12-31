@@ -23,12 +23,14 @@ import org.json.*;
 final class VideoPlayer extends FrameLayout {
     interface Failure { void failed(String reason); }
 
-    private static final int RESUME_MILLIS = 3000;
+    /** How much video must be loaded to start or continue after a seek, and after running out of data. */
+    private static final int START_MILLIS = 1000, RESUME_MILLIS = 3000;
     /** Tests replace this to play generated clips without a network. */
     static DataSource.Factory testSource;
     private final SurfaceView surface;
     private final ExoPlayer player;
     private boolean frame;
+    private int requiredMillis = START_MILLIS;
 
     VideoPlayer(Context context, String url, String host, String agent, long position, float volume,
                 ResourceLoads loads, Failure failure) {
@@ -42,13 +44,19 @@ final class VideoPlayer extends FrameLayout {
         player = new ExoPlayer.Builder(context)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(source))
                 .setLoadControl(new DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(50000, 50000, RESUME_MILLIS, RESUME_MILLIS).build())
+                        .setBufferDurationsMs(50000, 50000, START_MILLIS, RESUME_MILLIS).build())
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
                 .setHandleAudioBecomingNoisy(true)
                 .build();
         player.addListener(new Player.Listener() {
             @Override public void onRenderedFirstFrame() { frame = true; }
+            @Override public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_READY) requiredMillis = RESUME_MILLIS;
+            }
+            @Override public void onPositionDiscontinuity(Player.PositionInfo from, Player.PositionInfo to, int reason) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) requiredMillis = START_MILLIS;
+            }
             @Override public void onVideoSizeChanged(VideoSize size) { fit(); }
             @Override public void onIsPlayingChanged(boolean playing) { surface.setKeepScreenOn(playing); }
             @Override public void onPlayerError(PlaybackException error) { failure.failed(error.getErrorCodeName()); }
@@ -182,7 +190,7 @@ final class VideoPlayer extends FrameLayout {
         state.put("hasFrame", frame);
         state.put("buffering", !paused() && player.getPlaybackState() == Player.STATE_BUFFERING);
         state.put("bufferedUntil", (position() + ahead) / 1000.0);
-        state.put("bufferingPercent", Math.min(100, Math.round(100.0 * ahead / RESUME_MILLIS)));
+        state.put("bufferingPercent", Math.min(100, Math.round(100.0 * ahead / requiredMillis)));
         state.put("position", position() / 1000.0);
         state.put("duration", duration() / 1000.0);
         state.put("width", player.getVideoSize().width);

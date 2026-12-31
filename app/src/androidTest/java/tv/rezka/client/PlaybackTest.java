@@ -301,6 +301,68 @@ public class PlaybackTest {
         assertTrue("Continued at " + own().getDouble("position"), own().getDouble("position") < 25);
     }
 
+    /** Reads a test asset, but holds back everything after the first bytes until the latch opens. */
+    private static final class StallingSource implements DataSource {
+        private final DataSource source;
+        private final long limit;
+        private final java.util.concurrent.CountDownLatch stall;
+        private long read;
+
+        StallingSource(DataSource source, long limit, java.util.concurrent.CountDownLatch stall) {
+            this.source = source;
+            this.limit = limit;
+            this.stall = stall;
+        }
+
+        @Override public void addTransferListener(androidx.media3.datasource.TransferListener listener) {
+            source.addTransferListener(listener);
+        }
+
+        @Override public long open(androidx.media3.datasource.DataSpec spec) throws java.io.IOException {
+            read = 0;
+            return source.open(spec);
+        }
+
+        @Override public android.net.Uri getUri() { return source.getUri(); }
+
+        @Override public void close() throws java.io.IOException { source.close(); }
+
+        @Override public int read(byte[] buffer, int offset, int length) throws java.io.IOException {
+            if (getUri().getLastPathSegment().endsWith(".ts") && stall.getCount() > 0) {
+                if (read >= limit) {
+                    try { stall.await(); }
+                    catch (InterruptedException closed) { throw new java.io.InterruptedIOException(); }
+                } else length = (int) Math.min(length, limit - read);
+            }
+            int count = source.read(buffer, offset, length);
+            if (count > 0) read += count;
+            return count;
+        }
+    }
+
+    @Test public void startsBeforeThreeSecondsArrive() throws Exception {
+        java.util.concurrent.CountDownLatch stall = new java.util.concurrent.CountDownLatch(1);
+        // A tenth of the first part holds about two seconds.
+        long limit;
+        try (InputStream part = device.getContext().getAssets().open("film-00.ts")) {
+            limit = part.available() / 10;
+        }
+        DataSource.Factory assets = () -> new StallingSource(new AssetDataSource(device.getContext()), limit, stall);
+        VideoPlayer.testSource = new ResolvingDataSource.Factory(assets, spec ->
+                spec.withUri(android.net.Uri.parse("asset:///" + spec.uri.getLastPathSegment())));
+        try {
+            open(true, "https://fixture.invalid/film.m3u8", "");
+            press(KeyEvent.KEYCODE_DPAD_CENTER);
+            await("playback from a short buffer", 30, () -> ownPlaying(0.5));
+            assertTrue("Too much video arrived", own().getDouble("bufferedUntil") < 3);
+            await("buffering", 10, () -> showing("Буферизация"));
+            stall.countDown();
+            await("playback after the stall", 15, () -> ownPlaying(4));
+        } finally {
+            stall.countDown();
+        }
+    }
+
     @Test public void pausesWhileBuffering() throws Exception {
         DataSource.Factory assets = () -> new AssetDataSource(device.getContext());
         VideoPlayer.testSource = new ResolvingDataSource.Factory(assets, spec -> {
