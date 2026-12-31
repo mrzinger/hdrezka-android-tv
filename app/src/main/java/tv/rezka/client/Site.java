@@ -71,6 +71,20 @@ final class Site {
         /** Runs once the page can be read, often long before onPageFinished, which waits for every image. */
         void onPageReadable(WebView view) {}
 
+        /** Runs after Android has ended the page's process. The view no longer works and must be destroyed. */
+        void onPageLost(WebView view) {
+            if (view.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) view.getParent()).removeView(view);
+            view.destroy();
+        }
+
+        /** Android closes the whole app unless this returns true. */
+        @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            load++;
+            Diagnostics.add(detail.didCrash() ? "Сбой процесса страницы" : "Процесс страницы закрыт системой");
+            onPageLost(view);
+            return true;
+        }
+
         private void awaitReadable(WebView view, int current) {
             // The previous document can still answer, so report each one once. onPageFinished covers a missed page.
             if (current != load || (view.isAttachedToWindow() && view.getWindowVisibility() != android.view.View.VISIBLE))

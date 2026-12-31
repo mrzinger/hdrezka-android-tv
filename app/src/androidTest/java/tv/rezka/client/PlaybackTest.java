@@ -235,6 +235,8 @@ public class PlaybackTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER);
         await("first episode", 30, () -> ownPlaying(1));
         assertEquals("First episode", 60, own().getDouble("duration"), 1);
+        for (int i = 0; i < 4; i++) press(KeyEvent.KEYCODE_DPAD_DOWN);
+        assertEquals("Lowered volume", 0.8f, volume(), 0.01f);
         press(KeyEvent.KEYCODE_BACK);
         await("selected episode on its button", 10, () -> showing("Серия 1"));
         press(KeyEvent.KEYCODE_DPAD_RIGHT);
@@ -249,8 +251,109 @@ public class PlaybackTest {
             return ownPlaying(state, 0.5) && state.getDouble("duration") < 40;
         });
         assertTrue("Started from the beginning", own().getDouble("position") < 15);
+        assertEquals("Volume in the next episode", 0.8f, volume(), 0.01f);
         press(KeyEvent.KEYCODE_BACK);
         await("new episode on its button", 10, () -> showing("Серия 2"));
+    }
+
+    private float volume() {
+        float[] level = {-1};
+        device.runOnMainSync(() -> { if (player.video != null) level[0] = player.video.volume(); });
+        return level[0];
+    }
+
+    /** Presses the button that switches players. The menu must be open with its first button focused. */
+    private void switchPlayer() {
+        press(KeyEvent.KEYCODE_DPAD_LEFT);
+        press(KeyEvent.KEYCODE_DPAD_LEFT);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+    }
+
+    @Test public void switchingPlayersCancelsOpening() throws Exception {
+        serveAssets();
+        // The app's player can't open this address, so it waits for another one.
+        open(true, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        SystemClock.sleep(1000);
+        press(KeyEvent.KEYCODE_BACK);
+        switchPlayer();
+        await("site player label", 5, () -> showing("Плеер: сайта"));
+        evaluate("document.querySelector('video').src='https://fixture.invalid/film.m3u8'");
+        SystemClock.sleep(3000);
+        assertEquals("The app's player opened", 0, own().length());
+    }
+
+    @Test public void switchingPlayersTwiceKeepsPosition() throws Exception {
+        serveAssets();
+        open(true, "https://fixture.invalid/clip.mp4", "");
+        evaluate("document.querySelector('video').currentTime=40");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("own playback", 30, () -> ownPlaying(3));
+        press(KeyEvent.KEYCODE_BACK);
+        switchPlayer();
+        await("site player label", 5, () -> showing("Плеер: сайта"));
+        // The page reports its own position by now.
+        SystemClock.sleep(2500);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("own player label", 5, () -> showing("Плеер: свой"));
+        press(KeyEvent.KEYCODE_MEDIA_PLAY);
+        await("own playback again", 30, () -> ownPlaying(3));
+        assertTrue("Continued at " + own().getDouble("position"), own().getDouble("position") < 25);
+    }
+
+    @Test public void pausesWhileBuffering() throws Exception {
+        DataSource.Factory assets = () -> new AssetDataSource(device.getContext());
+        VideoPlayer.testSource = new ResolvingDataSource.Factory(assets, spec -> {
+            String name = spec.uri.getLastPathSegment();
+            if (name.compareTo("film-01.ts") >= 0 && name.endsWith(".ts")) {
+                try { Thread.sleep(60000); } catch (InterruptedException closed) { throw new java.io.InterruptedIOException(); }
+            }
+            return spec.withUri(android.net.Uri.parse("asset:///" + name));
+        });
+        open(true, "https://fixture.invalid/film.m3u8", "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("own playback", 30, () -> ownPlaying(1));
+        // Only the first segment, about 20 seconds long, arrives.
+        for (int i = 0; i < 4; i++) press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        await("buffering", 10, () -> showing("Буферизация"));
+        double stalled = own().getDouble("position");
+        press(KeyEvent.KEYCODE_DPAD_LEFT);
+        await("seek back", 5, () -> own().getDouble("position") <= stalled - 9);
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        await("buffering again", 10, () -> showing("Буферизация"));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("paused menu", 5, () -> own().getBoolean("paused") && showing("Пауза"));
+    }
+
+    @Test public void anotherEpisodeStartsFromTheBeginning() throws Exception {
+        openSeries(true);
+        chooseNext(3);
+        await("second season", 10, () -> showing("Сезон 2"));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("own playback", 40, () -> ownPlaying(1));
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        await("seek", 15, () -> ownPlaying(21));
+        // The next track opens the first season only.
+        evaluate("document.querySelectorAll('.b-translator__item')[1].addEventListener('click',()=>setTimeout(()=>" +
+                "document.querySelectorAll('#simple-seasons-tabs li')[1].remove(),1500))");
+        press(KeyEvent.KEYCODE_BACK);
+        chooseNext(2);
+        await("first season", 15, () -> "1".equals(evaluate("document.querySelectorAll('#simple-seasons-tabs li').length")));
+        await("another episode", 40, () -> ownPlaying(0.5));
+        assertTrue("Continued at " + own().getDouble("position"), own().getDouble("position") < 15);
+    }
+
+    @Test public void offersRetryWhenPageProcessEnds() throws Exception {
+        open(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
+        Instrumentation.ActivityMonitor retried = device.addMonitor(PlayerActivity.class.getName(), null, false);
+        device.runOnMainSync(() -> web.loadUrl("chrome://crash"));
+        await("retry dialog", 20, () -> !player.hasWindowFocus());
+        SystemClock.sleep(1000);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        PlayerActivity next = (PlayerActivity) device.waitForMonitorWithTimeout(retried, 10000);
+        assertNotNull("The title did not open again", next);
+        player = next;
     }
 
     @Test public void sitePlayerTakesOverWhenOwnPlayerFails() throws Exception {
@@ -482,7 +585,8 @@ public class PlaybackTest {
                 evaluate("(()=>{const v=document.querySelector('video');" +
                         "v.addEventListener('play',()=>{v.currentTime=0},{once:true})})()");
                 press(KeyEvent.KEYCODE_DPAD_CENTER);
-                await("advancing from checkpoint", 6, () -> playing(position + 0.6));
+                // Sound can start late on an emulator. Playback from zero can't get this far in the time.
+                await("advancing from checkpoint", 20, () -> playing(position + 0.6));
                 press(KeyEvent.KEYCODE_DPAD_CENTER);
                 await("pause after switch", 5, () -> showing("Продолжить"));
             }
@@ -615,6 +719,10 @@ public class PlaybackTest {
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             return client.shouldOverrideUrlLoading(view, request);
+        }
+
+        @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+            return client.onRenderProcessGone(view, detail);
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {

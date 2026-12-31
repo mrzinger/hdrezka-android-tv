@@ -30,7 +30,7 @@ final class VideoPlayer extends FrameLayout {
     private final ExoPlayer player;
     private boolean frame;
 
-    VideoPlayer(Context context, String url, String host, String agent, long position,
+    VideoPlayer(Context context, String url, String host, String agent, long position, float volume,
                 ResourceLoads loads, Failure failure) {
         super(context);
         setBackgroundColor(android.graphics.Color.BLACK);
@@ -55,6 +55,7 @@ final class VideoPlayer extends FrameLayout {
         });
         player.addAnalyticsListener(new Trace(loads));
         player.setVideoSurfaceView(surface);
+        player.setVolume(volume);
         player.setMediaItem(MediaItem.fromUri(url), position);
         player.setPlayWhenReady(true);
         player.prepare();
@@ -148,6 +149,8 @@ final class VideoPlayer extends FrameLayout {
     }
 
     long position() { return player.getCurrentPosition(); }
+
+    float volume() { return player.getVolume(); }
 
     boolean paused() { return !player.getPlayWhenReady() || player.getPlaybackState() == Player.STATE_ENDED; }
 
