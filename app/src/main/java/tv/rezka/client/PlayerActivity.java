@@ -815,11 +815,19 @@ public class PlayerActivity extends Activity {
     }
 
     private void flash(View view, int holdMillis) {
-        view.animate().cancel();
+        stopFlash(view);
         view.setVisibility(View.VISIBLE);
         view.setAlpha(1f);
-        view.animate().alpha(0f).setStartDelay(holdMillis).setDuration(380)
+        // A start delay of the animation would be skipped when animations are off in the system settings.
+        Runnable fade = () -> view.animate().alpha(0f).setDuration(380)
                 .withEndAction(() -> view.setVisibility(View.GONE)).start();
+        view.setTag(fade);
+        view.postDelayed(fade, holdMillis);
+    }
+
+    private void stopFlash(View view) {
+        view.removeCallbacks((Runnable) view.getTag());
+        view.animate().cancel();
     }
 
     private void flashState(int icon, String description) {
@@ -854,7 +862,7 @@ public class PlayerActivity extends Activity {
         buffering.removeCallbacks(checkBuffering);
         buffering.setVisibility(View.GONE);
         for (View view : new View[]{playbackTimeline, seekLabel, stateBadge, volumeLabel}) {
-            view.animate().cancel();
+            stopFlash(view);
             view.setVisibility(View.GONE);
         }
     }
