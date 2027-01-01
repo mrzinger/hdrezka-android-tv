@@ -16,14 +16,14 @@ Rezka TV is an unofficial client with a Russian-language interface.
 | Open **Инфо** to check ratings, see the cast and read the synopsis. | Choose a season and episode. The player shows which one you’re watching. |
 | ![Scrolling through ratings and credits in the Инфо panel](docs/demos/details.gif) | ![Series controls with Сезон selected and the current episode above](docs/screenshots/series.png) |
 | **Control playback** | **Choose video quality** |
-| Pause with OK, skip ten seconds with Left or Right, or switch audio tracks under **Озвучка**. | Select a resolution under **Качество**. Try a lower setting if playback keeps stalling. |
+| Press OK to pause or resume. A brief icon confirms the change. Skip ten seconds with Left or Right, or switch tracks under **Озвучка**. | Select a resolution under **Качество**. Try a lower setting if playback keeps stalling. |
 | ![Playback timeline with the audio control highlighted](docs/screenshots/player.png) | ![Video quality options from 360p to 1080p](docs/screenshots/quality.png) |
 
-## Playback in 1.4.0
+## Playback in 1.6.0
 
-- The controls show the selected audio track, season and episode when the site provides them.
-- Changing **Озвучка** or **Качество** keeps your place in the same film or episode. The controls hide while the new video loads, and the last frame stays visible when available.
-- Select **Плеер: свой** to try the [experimental Android player](docs/user-guide.md#experimental-player). The site player remains the default and takes over if the Android player can’t open a video.
+- Select **Плеер: свой** to try the [experimental Android player](docs/user-guide.md#experimental-player). It can start playback and resume after a seek with one second of video buffered. The site player remains the default.
+- If the player takes longer than 15 seconds to load, you can keep waiting or choose **Страница** to open the site controls.
+- Once the Android player opens a stream, you can still pause and resume if the site loses its player.
 
 ## Documentation
 
