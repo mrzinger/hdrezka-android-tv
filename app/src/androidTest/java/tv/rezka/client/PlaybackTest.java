@@ -828,6 +828,53 @@ public class PlaybackTest {
         return found[0];
     }
 
+    /** Presses the key and waits for the badge. It fades within a second, so this polls quickly. */
+    private void pressAndSeeBadge(int key, String description) {
+        press(key);
+        for (long end = SystemClock.elapsedRealtime() + 5000; SystemClock.elapsedRealtime() < end; SystemClock.sleep(20))
+            if (badge(description)) return;
+        fail("No badge: " + description);
+    }
+
+    private boolean badge(String description) {
+        boolean[] found = {false};
+        device.runOnMainSync(() -> {
+            java.util.ArrayList<View> views = new java.util.ArrayList<>();
+            player.getWindow().getDecorView().findViewsWithText(views, description, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            for (View view : views) found[0] |= view instanceof android.widget.ImageView && view.isShown();
+        });
+        return found[0];
+    }
+
+    private void checkBadges() throws Exception {
+        pressAndSeeBadge(KeyEvent.KEYCODE_DPAD_CENTER, "Пауза");
+        assertTrue("Menu under the badge", showing("Пауза"));
+        await("pause badge to fade", 3, () -> !badge("Пауза"));
+        pressAndSeeBadge(KeyEvent.KEYCODE_DPAD_CENTER, "Воспроизведение");
+        await("play badge to fade", 3, () -> !badge("Воспроизведение"));
+        pressAndSeeBadge(KeyEvent.KEYCODE_MEDIA_PAUSE, "Пауза");
+        pressAndSeeBadge(KeyEvent.KEYCODE_MEDIA_PLAY, "Воспроизведение");
+        await("play badge to fade", 3, () -> !badge("Воспроизведение"));
+        press(KeyEvent.KEYCODE_DPAD_RIGHT);
+        await("seek badge", 3, () -> showing("+10"));
+        assertFalse("Seek shows no play badge", badge("Воспроизведение"));
+    }
+
+    @Test public void sitePlayerConfirmsPauseAndPlay() throws Exception {
+        open(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("playback", 30, () -> playing(1));
+        checkBadges();
+    }
+
+    @Test public void ownPlayerConfirmsPauseAndPlay() throws Exception {
+        serveAssets();
+        open(true, "https://fixture.invalid/film.m3u8", "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("own playback", 30, () -> ownPlaying(1));
+        checkBadges();
+    }
+
     private boolean playing(double after) throws Exception {
         JSONObject state = state();
         return !state.getBoolean("paused") && state.getDouble("time") > after && state.getInt("frames") > 0;
