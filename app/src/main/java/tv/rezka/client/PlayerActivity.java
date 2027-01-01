@@ -13,6 +13,9 @@ import android.widget.*;
 public class PlayerActivity extends Activity {
     private static final String PLAYBACK_HINT = "OK — пауза    ← → — 10 секунд    ↑ ↓ — громкость    Назад — меню";
     private static final String LOADING_HINT = "Загрузка плеера…";
+    private static final String SLOW_HINT = "Загрузка плеера… Подождите или выберите «Страница».";
+    private static final String NO_RESPONSE = "Нет ответа. Откройте «Страница» для проверки.";
+    private static final String MEDIA_ERROR = "Видео не загрузилось. Откройте «Страница» для проверки.";
     private static final String PAUSED_HINT = "OK — выбрать    ← → — меню    ↑ ↓ — громкость";
     private static final String DETAILS_HINT = "↑ ↓ — листать    ← → — меню    OK  или  Назад — скрыть";
     private WebView web;
@@ -215,7 +218,7 @@ public class PlayerActivity extends Activity {
     private HorizontalScrollView controls;
     private JSONArray episodeChoices, restoreEpisode;
     private JSONObject restorePlayback;
-    private long loadingSince, loadStarted, playStarted;
+    private long loadingSince, mediaErrorSince, loadStarted, playStarted;
     private boolean pointer, ready, resumed, pausedMenu;
     private final Runnable poll = this::refreshPanel;
 
@@ -897,8 +900,11 @@ public class PlayerActivity extends Activity {
         panel.setVisibility(View.VISIBLE);
         panel.bringToFront();
         volumeLabel.bringToFront();
-        showHint(paused ? PAUSED_HINT : PLAYBACK_HINT);
-        play.requestFocus();
+        // A navigation in page mode may still be loading. Keep its hint and timeout.
+        if (ready) {
+            showHint(paused ? PAUSED_HINT : PLAYBACK_HINT);
+            play.requestFocus();
+        } else if (controls.isShown()) original.requestFocus();
         refreshPanel();
     }
 
@@ -913,6 +919,7 @@ public class PlayerActivity extends Activity {
         ready = false;
         pausedMenu = false;
         loadingSince = SystemClock.uptimeMillis();
+        mediaErrorSince = 0;
         controls.setVisibility(View.GONE);
         panelTimeline.setVisibility(View.GONE);
         panelEpisode.setVisibility(View.GONE);
@@ -933,7 +940,7 @@ public class PlayerActivity extends Activity {
         if (!resumed || panel.getVisibility() != View.VISIBLE) return;
         int page = navigation;
         String status = "window.rezkaTV && window.rezkaTV('status'," + restoreEpisode + ","
-                + restorePlayback + "," + (ownPlayer && !ownFailed) + ")";
+                + restorePlayback + "," + (ownPlayer && !ownFailed) + "," + (video != null) + ")";
         web.evaluateJavascript(status, result -> {
             if (page != navigation || isDestroyed() || !resumed || panel.getVisibility() != View.VISIBLE) return;
             boolean starting = false;
@@ -941,11 +948,18 @@ public class PlayerActivity extends Activity {
                 JSONObject state = new JSONObject(result);
                 if (!state.getBoolean("ready")) {
                     if (ready) beginLoading();
-                    if (state.optBoolean("restoring")) loadingSince = SystemClock.uptimeMillis();
+                    long now = SystemClock.uptimeMillis();
+                    boolean restoring = state.optBoolean("restoring");
+                    if (restoring) loadingSince = now;
+                    // The site can replace a failed source while setting up the player.
+                    if (restoring || !state.optBoolean("mediaError")) mediaErrorSince = 0;
+                    else if (mediaErrorSince == 0) mediaErrorSince = now;
                     if (state.optBoolean("regionBlocked")) unavailable(getString(R.string.region_blocked));
                     else if (state.optBoolean("paidOnly")) unavailable("Нет доступного варианта без подписки.");
-                    else if (state.optBoolean("mediaError") || SystemClock.uptimeMillis() - loadingSince >= 15000)
-                        unavailable("Видео не загрузилось. Откройте «Страница» для проверки.");
+                    else if (mediaErrorSince != 0 && now - mediaErrorSince >= 5000) unavailable(MEDIA_ERROR);
+                    else if (MEDIA_ERROR.contentEquals(note.getText()) || NO_RESPONSE.contentEquals(note.getText())
+                            || (now - loadingSince >= 15000 && LOADING_HINT.contentEquals(note.getText())))
+                        unavailable(SLOW_HINT);
                     panel.removeCallbacks(poll);
                     panel.postDelayed(poll, 350);
                     return;
@@ -1007,7 +1021,7 @@ public class PlayerActivity extends Activity {
                 // Navigation can finish after the first poll. A page that never opens has no script to report it.
                 if (!ready && LOADING_HINT.contentEquals(note.getText())
                         && SystemClock.uptimeMillis() - loadingSince >= PAGE_TIMEOUT)
-                    unavailable("Нет ответа. Откройте «Страница» для проверки.");
+                    unavailable(NO_RESPONSE);
             }
             panel.removeCallbacks(poll);
             panel.postDelayed(poll, starting ? 350 : 1800);

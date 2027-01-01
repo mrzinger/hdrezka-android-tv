@@ -46,6 +46,10 @@
         return !!box && !video &&
             /видео\s+не\s*доступно\s+в\s+вашем\s+регионе/i.test(box.innerText || '');
     }
+    // A completed document can still contain a placeholder instead of an embedded player.
+    function missingPlayer(box) {
+        return !!box && /плеер\s+не\s+найден/i.test(box.innerText || '');
+    }
     const selectors = [
         '.b-translator__item',
         '#simple-seasons-tabs li, .b-simple_season__item',
@@ -601,7 +605,7 @@
         return fullDetails.result;
     }
 
-    window.rezkaTV = function (action, group, index, nativePlayer) {
+    window.rezkaTV = function (action, group, index, nativePlayer, nativeOpen) {
         if (action === 'pick' || action === 'page') checkpoint = film = null;
         if (action === 'details') return details();
         const box = stage();
@@ -624,7 +628,7 @@
         }
         if (action === 'hasFrame') {
             const video = selectVideo(box);
-            return video ? hasFrame(video) : null;
+            return video ? hasFrame(video) : missingPlayer(box) ? false : null;
         }
         if (action === 'frame') return captureFrame(selectVideo(box));
         if (previous && previous !== box) previous.classList.remove('tv-stage');
@@ -678,9 +682,9 @@
             // The native player can open a playlist even if WebView cannot decode it.
             if (!nativePlayer && video && !blocked && !video.error && video.readyState < 3 && video.preload !== 'auto')
                 video.preload = 'auto';
+            // Only opening a stream needs the page player. An open stream has its own controls.
             const playable = !blocked && !region && (nativePlayer ?
-                // While the page loads, wait for its player, which holds the address to open.
-                !!box && (!!video || document.readyState === 'complete') :
+                nativeOpen || !!video || (!!box && document.readyState === 'complete' && !missingPlayer(box)) :
                 !!video && !video.error && video.readyState >= 3 && selectionReady(video, groups));
             // The app's own player opens at the position itself.
             if (nativePlayer && playable) resume = null;

@@ -625,6 +625,76 @@ public class PlaybackTest {
         return colors;
     }
 
+    @Test public void ownPlayerWaitsForMissingPlayerMessageToClear() throws Exception {
+        serveAssets();
+        open(true, "https://fixture.invalid/film.m3u8", "");
+        evaluate("window.box=document.getElementById('cdnplayer');window.media=box.firstElementChild;" +
+                "box.textContent='Плеер не найден'");
+        await("waiting for player", 6, () -> showing("Загрузка плеера"));
+        assertFalse(showing("Смотреть"));
+        evaluate("box.replaceChildren(media)");
+        await("late player", 8, () -> showing("Смотреть"));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("native playback", 30, () -> ownPlaying(1) && pictureVisible());
+    }
+
+    @Test public void ownPlayerCanResumeAfterPageVideoDisappears() throws Exception {
+        serveAssets();
+        open(true, "https://fixture.invalid/film.m3u8", "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("native playback", 30, () -> ownPlaying(1));
+        evaluate("document.getElementById('cdnplayer').textContent='Плеер не найден'");
+        press(KeyEvent.KEYCODE_MEDIA_PAUSE);
+        await("native pause", 5, () -> own().getBoolean("paused"));
+        // Wait for the panel to poll the page again after pausing.
+        SystemClock.sleep(2500);
+        assertTrue(showing("Продолжить"));
+        double paused = own().getDouble("position");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("native resume", 15, () -> ownPlaying(paused + 0.5));
+    }
+
+    @Test public void returningFromPageWhileLoadingOffersPageAgain() throws Exception {
+        open(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
+        press(KeyEvent.KEYCODE_DPAD_LEFT);
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("page mode", 4, () -> !showing("Страница"));
+        evaluate("location.href='/slow'");
+        await("slow title", 6, () -> "true".equals(evaluate(
+                "location.pathname==='/slow' && !!window.rezkaTV && !window.rezkaTV('status').ready")));
+        press(KeyEvent.KEYCODE_BACK);
+        await("loading hint", 4, () -> showing("Загрузка плеера"));
+        await("page fallback", 20, () -> showing("Страница"));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("page reopened", 4, () -> !showing("Страница"));
+    }
+
+    @Test public void slowPlayerRecoversWithoutFailureMessage() throws Exception {
+        open(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
+        evaluate("window.v=document.querySelector('video');window.good=v.src;v.removeAttribute('src');v.load()");
+        await("loading", 5, () -> showing("Загрузка плеера"));
+        await("slow load with page controls", 22, () -> showing("Страница"));
+        assertTrue(showing("Загрузка плеера"));
+        // The site can try a broken source before attaching the working one.
+        evaluate("v.src='data:video/mp4;base64,AAAA'");
+        await("temporary media error", 4, () -> "true".equals(evaluate("!!v.error")));
+        SystemClock.sleep(900);
+        assertTrue(showing("Загрузка плеера"));
+        evaluate("v.src=good");
+        await("play button", 8, () -> showing("Смотреть"));
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("playing after delay", 12, () -> playing(1) && pictureVisible());
+    }
+
+    @Test public void persistentMediaErrorClearsWhenSiteRetries() throws Exception {
+        open(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
+        evaluate("document.querySelector('video').src='data:video/mp4;base64,AAAA'");
+        await("persistent media error", 12, () -> showing("Видео не загрузилось"));
+        assertTrue(showing("Страница"));
+        evaluate("const video=document.querySelector('video');video.removeAttribute('src');video.load()");
+        await("retry", 4, () -> showing("Загрузка плеера"));
+    }
+
     @Test public void waitsForNewMediaAfterEverySelection() throws Exception {
         open(false, "data:video/mp4;base64," + Base64.encodeToString(clip, Base64.NO_WRAP), "");
         // Change the selected label immediately, but hold the old playable source until load().
@@ -778,6 +848,9 @@ public class PlaybackTest {
         }
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            if ((Site.origin(PAGE) + "/slow").equals(request.getUrl().toString()))
+                return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(
+                        "<html><body><div id='cdnplayer'></div></body></html>".getBytes(StandardCharsets.UTF_8)));
             if ("/clip.mp4".equals(request.getUrl().getPath()))
                 return video(request.getRequestHeaders().get("Range"));
             return PAGE.equals(request.getUrl().toString())

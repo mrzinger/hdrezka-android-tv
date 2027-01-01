@@ -386,7 +386,13 @@ async function checkPlayer() {
     if (tv('status').ready || !tv('status').regionBlocked) throw Error('explain region block');
     box.innerText = 'Загрузка';
     if (tv('status').ready || tv('status').regionBlocked) throw Error('empty player is still loading');
+    box.innerText = 'Плеер не найден';
+    if (tv('status', null, null, true).ready) throw Error('a missing-player message is not a ready player');
+    if (!tv('status', null, null, true, true).ready) throw Error('keep controls for an open native stream');
+    if (tv('status', null, null, true, false).ready) throw Error('wait for a new stream after closing');
+    if (tv('hasFrame') !== false) throw Error('keep the poster over the missing-player message');
     document.querySelector = query;
+    if (!tv('status', null, null, true).ready) throw Error('pick up the late player');
     if (tv('status').regionBlocked) throw Error('playable video is not region blocked');
     if (quality !== 3 || tv('status').groups[3] !== 3 ||
         tv('list',3).join('|') !== '720p|2160p|✓  1080p') throw Error('free 1080p default');
