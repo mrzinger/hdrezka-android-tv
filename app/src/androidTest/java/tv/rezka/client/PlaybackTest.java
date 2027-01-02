@@ -23,6 +23,7 @@ import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.AssetDataSource;
 import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.ByteArrayInputStream;
@@ -435,6 +436,57 @@ public class PlaybackTest {
         PlayerActivity next = (PlayerActivity) device.waitForMonitorWithTimeout(retried, 10000);
         assertNotNull("The title did not open again", next);
         player = next;
+    }
+
+    /** Serves the test assets, but the given number of connections for one file time out first. */
+    private java.util.concurrent.atomic.AtomicInteger serveAfterTimeouts(String file, int timeouts) {
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+        DataSource.Factory assets = () -> new AssetDataSource(device.getContext());
+        VideoPlayer.testSource = new ResolvingDataSource.Factory(assets, spec -> {
+            String name = spec.uri.getLastPathSegment();
+            if (name.equals(file) && attempts.incrementAndGet() <= timeouts)
+                throw HttpDataSource.HttpDataSourceException.createForIOException(
+                        new java.net.SocketTimeoutException(), spec, HttpDataSource.HttpDataSourceException.TYPE_OPEN);
+            return spec.withUri(android.net.Uri.parse("asset:///" + name));
+        });
+        return attempts;
+    }
+
+    @Test public void ownPlayerKeepsTryingWhenServerIsSlow() throws Exception {
+        // ExoPlayer itself gives up after four attempts.
+        java.util.concurrent.atomic.AtomicInteger attempts = serveAfterTimeouts("film.m3u8", 6);
+        open(true, "https://fixture.invalid/film.m3u8", "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("own playback", 40, () -> ownPlaying(1));
+        assertEquals(7, attempts.get());
+        press(KeyEvent.KEYCODE_BACK);
+        await("own player label", 10, () -> showing("Плеер: свой"));
+    }
+
+    @Test public void ownPlayerReconnectsDuringTheFilm() throws Exception {
+        // The first part holds about 21 seconds.
+        java.util.concurrent.atomic.AtomicInteger attempts = serveAfterTimeouts("film-01.ts", 14);
+        open(true, "https://fixture.invalid/film.m3u8", "");
+        press(KeyEvent.KEYCODE_DPAD_CENTER);
+        await("own playback", 30, () -> ownPlaying(1));
+        await("playback after the timeouts", 60, () -> ownPlaying(23));
+        assertEquals(15, attempts.get());
+    }
+
+    @Test public void sitePlayerTakesOverWhenServerNeverAnswers() throws Exception {
+        long patience = VideoPlayer.patienceMillis;
+        VideoPlayer.patienceMillis = 5000;
+        try {
+            java.util.concurrent.atomic.AtomicInteger attempts = serveAfterTimeouts("clip.mp4", Integer.MAX_VALUE);
+            open(true, "https://fixture.invalid/clip.mp4", "");
+            press(KeyEvent.KEYCODE_DPAD_CENTER);
+            await("site playback", 40, () -> own().length() == 0 && playing(1));
+            assertTrue("The own player gave up early", attempts.get() > 4);
+            press(KeyEvent.KEYCODE_BACK);
+            await("fallback label", 10, () -> showing("Плеер: сайта (резервный)"));
+        } finally {
+            VideoPlayer.patienceMillis = patience;
+        }
     }
 
     @Test public void sitePlayerTakesOverWhenOwnPlayerFails() throws Exception {
