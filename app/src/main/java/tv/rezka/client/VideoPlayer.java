@@ -2,6 +2,7 @@ package tv.rezka.client;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.os.SystemClock;
 import android.view.*;
 import android.widget.FrameLayout;
 import androidx.annotation.OptIn;
@@ -27,10 +28,17 @@ final class VideoPlayer extends FrameLayout {
     private static final int START_MILLIS = 1000, RESUME_MILLIS = 3000;
     /** Tests replace this to play generated clips without a network. */
     static DataSource.Factory testSource;
+    /**
+     * How long to keep reconnecting to a server that doesn't answer. Video servers can drop many connections
+     * in a row, and the site's player would wait for the same server. Tests shorten this.
+     */
+    static long patienceMillis = 90000;
     private final SurfaceView surface;
     private final ExoPlayer player;
     private boolean frame;
     private int requiredMillis = START_MILLIS;
+    /** When the player ran out of video, or 0 while it has some. */
+    private long waitingSince = SystemClock.elapsedRealtime();
 
     VideoPlayer(Context context, String url, String host, String agent, long position, float volume,
                 ResourceLoads loads, Failure failure) {
@@ -53,13 +61,24 @@ final class VideoPlayer extends FrameLayout {
             @Override public void onRenderedFirstFrame() { frame = true; }
             @Override public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) requiredMillis = RESUME_MILLIS;
+                if (state == Player.STATE_READY || state == Player.STATE_ENDED) waitingSince = 0;
+                else if (waitingSince == 0) waitingSince = SystemClock.elapsedRealtime();
             }
             @Override public void onPositionDiscontinuity(Player.PositionInfo from, Player.PositionInfo to, int reason) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) requiredMillis = START_MILLIS;
             }
             @Override public void onVideoSizeChanged(VideoSize size) { fit(); }
             @Override public void onIsPlayingChanged(boolean playing) { surface.setKeepScreenOn(playing); }
-            @Override public void onPlayerError(PlaybackException error) { failure.failed(error.getErrorCodeName()); }
+            @Override public void onPlayerError(PlaybackException error) {
+                // The error can arrive before the player reports that it ran out of video.
+                if (waitingSince == 0) waitingSince = SystemClock.elapsedRealtime();
+                if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                        && SystemClock.elapsedRealtime() - waitingSince < patienceMillis) {
+                    Diagnostics.add("Свой плеер · сервер видео не отвечает · новая попытка");
+                    // Continues from the same position and stays paused if it was.
+                    player.prepare();
+                } else failure.failed(error.getErrorCodeName());
+            }
         });
         player.addAnalyticsListener(new Trace(loads));
         player.setVideoSurfaceView(surface);
@@ -90,13 +109,13 @@ final class VideoPlayer extends FrameLayout {
         @Override public void onLoadStarted(EventTime time, LoadEventInfo info, MediaLoadData data, int retry) {
             if (Diagnostics.debugging())
                 loads.started(info.loadTaskId, label(info) + (retry > 0 ? " · повтор " + retry : ""),
-                        android.os.SystemClock.uptimeMillis());
+                        SystemClock.uptimeMillis());
         }
 
         @Override public void onLoadCompleted(EventTime time, LoadEventInfo info, MediaLoadData data) {
             if (Diagnostics.debugging())
                 loads.finished(info.loadTaskId, label(info),
-                        android.os.SystemClock.uptimeMillis() - info.loadDurationMs, info.loadDurationMs, info.bytesLoaded);
+                        SystemClock.uptimeMillis() - info.loadDurationMs, info.loadDurationMs, info.bytesLoaded);
         }
 
         @Override public void onLoadCanceled(EventTime time, LoadEventInfo info, MediaLoadData data) {
